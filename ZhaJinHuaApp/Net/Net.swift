@@ -18,6 +18,10 @@ enum NetConfig {
 
     static func wsURL(token: String) -> URL? {
         guard var c = URLComponents(string: base + "/ws") else { return nil }
+        // 关键：URLSessionWebSocketTask 只接受 ws / wss，用 https 会抛 NSGenericException 直接崩
+        if c.scheme == "https" { c.scheme = "wss" }
+        else if c.scheme == "http" { c.scheme = "ws" }
+        guard c.scheme == "wss" || c.scheme == "ws" else { return nil }
         c.queryItems = [
             URLQueryItem(name: "token", value: token),
             URLQueryItem(name: "sharecode", value: sharecode),
@@ -244,6 +248,13 @@ final class WSClient: ObservableObject {
         guard wanted, !token.isEmpty else { return }
         guard let url = NetConfig.wsURL(token: token) else {
             Trace.log("ws.open url build failed")
+            statusText = "连接地址异常"
+            return
+        }
+        // 二次防御：scheme 不是 ws/wss 时直接返回，绝不再交给 URLSession 抛异常崩溃
+        guard url.scheme == "wss" || url.scheme == "ws" else {
+            Trace.log("ws.open invalid scheme=\(url.scheme ?? "nil")")
+            statusText = "连接地址异常"
             return
         }
         task?.cancel(with: .goingAway, reason: nil)

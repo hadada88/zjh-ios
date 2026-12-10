@@ -14,6 +14,15 @@ struct ZhaJinHuaAppApp: App {
         Trace.beginSession()
         Trace.log("app.init begin")
 
+        // 2.5 版本号变了就丢弃旧崩溃记录，避免升级后误报上一版的问题
+        let build = (Bundle.main.infoDictionary?["CFBundleVersion"] as? String) ?? "0"
+        let lastBuild = UserDefaults.standard.string(forKey: "zjh_build") ?? ""
+        if lastBuild != build {
+            CrashGuard.clearCrash()
+            UserDefaults.standard.set(build, forKey: "zjh_build")
+            Trace.log("build changed \(lastBuild) -> \(build), old crash log discarded")
+        }
+
         // 3. 取上次异常记录（注意：@State 只能在 init 里用 _xxx = State(...) 赋值才生效）
         let prev = Trace.detectCrash()
         _crashReport = State(initialValue: prev)
