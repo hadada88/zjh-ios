@@ -30,11 +30,19 @@ fi
 
 echo "==> 4/5 伪签名 (ldid, TrollStore 需要)"
 if command -v ldid >/dev/null 2>&1; then
+  # 框架内二进制必须先签，否则 TrollStore 启动即崩
+  if [ -d "$APP/Frameworks" ]; then
+    find "$APP/Frameworks" -type f | while read -r f; do
+      case "$f" in
+        *.dylib|*.framework/*) ldid -S "$f" || true ;;
+      esac
+    done
+  fi
   ldid -Sentitlements.plist "$APP/ZhaJinHuaApp"
   echo "ldid 签名完成"
 else
-  echo "警告：未安装 ldid，IPA 将保持未签名。TrollStore 一般仍可安装。"
-  echo "      如需签名：brew install ldid"
+  echo "错误：未安装 ldid，TrollStore 安装后可能闪退。请先 brew install ldid" >&2
+  exit 1
 fi
 
 echo "==> 5/5 打包 IPA"

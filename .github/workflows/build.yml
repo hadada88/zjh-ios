@@ -14,7 +14,8 @@ jobs:
 
       - name: Install build tools
         run: |
-          brew install ldid || true
+          brew install ldid
+          command -v ldid && ldid -h 2>&1 | head -2 || true
 
       - name: Generate Xcode project
         run: python3 gen_project.py
@@ -33,12 +34,34 @@ jobs:
 
       - name: Pseudo-sign & package IPA
         run: |
+          set -euo pipefail
           APP="build/Build/Products/Release-iphoneos/ZhaJinHuaApp.app"
           test -d "$APP" || { echo "app not found"; exit 1; }
-          ldid -Sentitlements.plist "$APP/ZhaJinHuaApp" || true
+
+          echo "== 包内结构 =="
+          ls -la "$APP"
+          echo "== Frameworks =="
+          ls -R "$APP/Frameworks" 2>/dev/null || echo "(无 Frameworks，说明未链接额外 dylib)"
+
+          # 关键：框架内所有二进制必须先签，否则 TrollStore 启动即崩
+          if [ -d "$APP/Frameworks" ]; then
+            find "$APP/Frameworks" -type f | while read -r f; do
+              case "$f" in
+                *.dylib|*.framework/*) ldid -S "$f" || true ;;
+              esac
+            done
+          fi
+
+          # 主二进制度签名（失败必须中断）
+          ldid -Sentitlements.plist "$APP/ZhaJinHuaApp"
+          echo "== 签名完成，校验 =="
+          codesign -dv "$APP/ZhaJinHuaApp" 2>&1 | head -6 || true
+
           mkdir -p Payload
           cp -R "$APP" Payload/
           zip -qry ZhaJinHua-unsigned.ipa Payload
+          echo "== IPA =="
+          ls -lh ZhaJinHua-unsigned.ipa
 
       - name: Upload IPA artifact
         uses: actions/upload-artifact@v4

@@ -123,7 +123,7 @@ struct OnlineRoomView: View {
                 Text("\(chips)").font(.caption2).foregroundColor(.white.opacity(0.6))
             }
             if myTurn && compareTargets().contains(i) {
-                Button("比牌") { Task { await model.req("game.compare", ["targetSeat": i]) } }
+                Button("比牌") { model.req("game.compare", ["targetSeat": i]) }
                     .font(.caption2).padding(.horizontal, 10).padding(.vertical, 4)
                     .background(Color.purple).foregroundColor(.white).cornerRadius(8)
             }
@@ -143,7 +143,7 @@ struct OnlineRoomView: View {
         .padding(8).frame(maxWidth: .infinity, minHeight: 100)
         .background(Color.white.opacity(0.04)).cornerRadius(12)
         .onTapGesture {
-            if mySeat < 0 { Task { await model.req("seat.sit", ["seatIndex": i]) } }
+            if mySeat < 0 { model.req("seat.sit", ["seatIndex": i]) }
         }
     }
 
@@ -177,18 +177,18 @@ struct OnlineRoomView: View {
             if myTurn && !hand.isEmpty {
                 HStack(spacing: 10) {
                     if bool(hand["canLook"]) {
-                        btn("看牌", .blue) { Task { await model.req("game.look") } }
+                        btn("看牌", .blue) { model.req("game.look") }
                     }
                     let call = dict(actions["call"])
                     if !call.isEmpty {
-                        btn("跟注 \(int(call["cost"]))", .green) { Task { await model.req("game.call") } }
+                        btn("跟注 \(int(call["cost"]))", .green) { model.req("game.call") }
                     }
                     if bool(hand["canFold"]) {
-                        btn("弃牌", .gray) { Task { await model.req("game.fold") } }
+                        btn("弃牌", .gray) { model.req("game.fold") }
                     }
                     let allIn = dict(actions["allIn"])
                     if !allIn.isEmpty {
-                        btn("全下 \(int(allIn["cost"]))", .orange) { Task { await model.req("game.allIn") } }
+                        btn("全下 \(int(allIn["cost"]))", .orange) { model.req("game.allIn") }
                     }
                 }
                 // 加注档位
@@ -198,7 +198,7 @@ struct OnlineRoomView: View {
                         Text("加注到").font(.caption2).foregroundColor(.white.opacity(0.6))
                         HStack(spacing: 8) {
                             ForEach(0..<raise.count, id: \.self) { ri in
-                                Button("\(int(raise[ri]["to"]))") { Task { await model.req("game.raise", ["to": int(raise[ri]["to"])]) } }
+                                Button("\(int(raise[ri]["to"]))") { model.req("game.raise", ["to": int(raise[ri]["to"])]) }
                                     .font(.caption.weight(.semibold)).padding(.horizontal, 12).padding(.vertical, 7)
                                     .background(Color.red.opacity(0.85)).foregroundColor(.white).cornerRadius(8)
                             }
@@ -230,19 +230,19 @@ struct OnlineRoomView: View {
                     if mySeat >= 0 && !isOwner {
                         let myReady = mySeat < seats.count ? bool(dict(seats[mySeat])["ready"]) : false
                         btn(myReady ? "取消准备" : "准备", .green) {
-                            Task { await model.req("room.ready", ["ready": !myReady]) }
+                            model.req("room.ready", ["ready": !myReady])
                         }
                     } else if mySeat < 0 {
-                        btn("坐下", .blue) { Task { await model.req("seat.sit", ["seatIndex": firstEmptySeat()]) } }
+                        btn("坐下", .blue) { model.req("seat.sit", ["seatIndex": firstEmptySeat()]) }
                     }
-                    if isOwner { btn("开始游戏", .red) { Task { await model.req("room.start") } } }
+                    if isOwner { btn("开始游戏", .red) { model.req("room.start") } }
                 }
                 if isOwner {
-                    btn("添加机器人", .purple) { Task { await model.req("room.addBot") } }
+                    btn("添加机器人", .purple) { model.req("room.addBot") }
                 }
             } else if phase == "finished" {
                 HStack(spacing: 10) {
-                    if isOwner { btn("下一局", .red) { Task { await model.req("room.restart") } } }
+                    if isOwner { btn("下一局", .red) { model.req("room.restart") } }
                     btn("返回大厅", .gray) { model.ws.disconnect(); model.stage = .lobby }
                 }
             }

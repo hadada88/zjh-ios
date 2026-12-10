@@ -1,30 +1,33 @@
 import Foundation
 import Combine
 
-// 联机后端（发布平台的公开网关）。所有请求都带 sharecode 过网关鉴权，token 走 query。
+// MARK: - 配置
+
 enum NetConfig {
     static let base = "https://a18b94715f62f9633.app.workbuddy.host"
     static let sharecode = "TC6ESOBIAY"
     static let tokenKey = "zjh_online_token"
 
-    static func url(_ path: String, token: String? = nil) -> URL {
-        var c = URLComponents(string: base + path)!
+    static func url(_ path: String, token: String? = nil) -> URL? {
+        guard var c = URLComponents(string: base + path) else { return nil }
         var items = [URLQueryItem(name: "sharecode", value: sharecode)]
         if let t = token, !t.isEmpty { items.append(URLQueryItem(name: "token", value: t)) }
         c.queryItems = items
-        return c.url!
+        return c.url
     }
-    static func wsURL(token: String) -> URL {
-        var c = URLComponents(string: base + "/ws")!
+
+    static func wsURL(token: String) -> URL? {
+        guard var c = URLComponents(string: base + "/ws") else { return nil }
         c.queryItems = [
             URLQueryItem(name: "token", value: token),
             URLQueryItem(name: "sharecode", value: sharecode),
         ]
-        return c.url!
+        return c.url
     }
 }
 
-// 轻量 JSON 解析助手
+// MARK: - JSON 工具
+
 typealias JSONObject = [String: Any]
 
 func dict(_ any: Any?) -> JSONObject { any as? JSONObject ?? [:] }
@@ -34,9 +37,14 @@ func int(_ any: Any?) -> Int {
     if let n = any as? Int { return n }
     if let d = any as? Double { return Int(d) }
     if let n = any as? NSNumber { return n.intValue }
+    if let s = any as? String { return Int(s) ?? 0 }
     return 0
 }
-func bool(_ any: Any?) -> Bool { any as? Bool ?? false }
+func bool(_ any: Any?) -> Bool {
+    if let b = any as? Bool { return b }
+    if let n = any as? NSNumber { return n.boolValue }
+    return false
+}
 
 struct AuthUser {
     var userId = ""
@@ -48,6 +56,7 @@ enum NetError: LocalizedError {
     case http(Int, String)
     case network(String)
     case ws(String)
+
     var errorDescription: String? {
         switch self {
         case .http(_, let m), .network(let m), .ws(let m): return m
@@ -55,61 +64,125 @@ enum NetError: LocalizedError {
     }
 }
 
-// HTTP API（async/await，iOS 15+）
-class HttpAPI {
+// MARK: - HTTP（纯回调，不使用 async/await）
+
+final class HttpAPI {
     static let shared = HttpAPI()
 
-    func request(_ path: String, method: String = "GET", body: JSONObject? = nil, token: String? = nil) async throws -> JSONObject {
-        var req = URLRequest(url: NetConfig.url(path, token: token))
+    private let session: URLSession
+
+    private init() {
+        let cfg = URLSessionConfiguration.default
+        cfg.timeoutIntervalForRequest = 15
+        cfg.timeoutIntervalForResource = 25
+        cfg.waitsForConnectivity = false
+        cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
+        session = URLSession(configuration: cfg)
+    }
+
+    /// 通用请求。completion 一定在主线程回调。
+    func request(_ path: String,
+                 method: String = "GET",
+                 body: JSONObject? = nil,
+                 token: String? = nil,
+                 completion: @escaping (Result<JSONObject, NetError>) -> Void) {
+
+        Trace.log("HTTP> \(method) \(path)")
+
+        guard let url = NetConfig.url(path, token: token) else {
+            Trace.log("HTTP< url build failed")
+            DispatchQueue.main.async { completion(.failure(.network("地址构造失败"))) }
+            return
+        }
+
+        var req = URLRequest(url: url)
         req.httpMethod = method
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
         req.timeoutInterval = 15
         if let b = body { req.httpBody = try? JSONSerialization.data(withJSONObject: b) }
-        // 用 dataTask + continuation（iOS 13+），避免 iOS 15 专属的 data(for:) 在旧系统触发 unrecognized selector 崩溃
-        let (data, resp): (Data, URLResponse) = try await withCheckedThrowingContinuation { (cont: CheckedContinuation<(Data, URLResponse), Error>) in
-            URLSession.shared.dataTask(with: req) { d, r, e in
-                if let e = e { cont.resume(throwing: NetError.network(e.localizedDescription)) }
-                else if let d = d, let r = r { cont.resume(returning: (d, r)) }
-                else { cont.resume(throwing: NetError.network("网络无响应")) }
-            }.resume()
+
+        let task = session.dataTask(with: req) { data, resp, err in
+            if let err = err {
+                Trace.log("HTTP< fail \(err.localizedDescription)")
+                DispatchQueue.main.async { completion(.failure(.network(err.localizedDescription))) }
+                return
+            }
+            let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            var obj: JSONObject = [:]
+            if let d = data,
+               let anyObj = try? JSONSerialization.jsonObject(with: d),
+               let parsed = anyObj as? JSONObject {
+                obj = parsed
+            }
+            Trace.log("HTTP< \(code) \(path) bytes=\(data?.count ?? 0)")
+
+            // 注意：必须用可选比较。字段缺失时不能判定为失败
+            if code < 200 || code >= 300 || (obj["ok"] as? Bool) == false {
+                let e = dict(obj["error"])
+                let msg = str(e["message"]).isEmpty ? "请求失败（HTTP \(code)）" : str(e["message"])
+                DispatchQueue.main.async { completion(.failure(.http(code, msg))) }
+                return
+            }
+            DispatchQueue.main.async { completion(.success(obj)) }
         }
-        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-        let obj = (try? JSONSerialization.jsonObject(with: data) as? JSONObject) ?? [:]
-        if code < 200 || code >= 300 || obj["ok"] as? Bool == false {
-            let e = dict(obj["error"])
-            let msg = str(e["message"]).isEmpty ? "请求失败（\(code)）" : str(e["message"])
-            throw NetError.http(code, msg)
+        task.resume()
+    }
+
+    private func authResult(_ o: JSONObject) -> (String, AuthUser) {
+        let uo = dict(o["user"])
+        return (str(o["token"]),
+                AuthUser(userId: str(uo["userId"]),
+                         username: str(uo["username"]),
+                         nickname: str(uo["nickname"])))
+    }
+
+    func login(_ u: String, _ p: String,
+               completion: @escaping (Result<(String, AuthUser), NetError>) -> Void) {
+        request("/api/login", method: "POST", body: ["username": u, "password": p]) { [weak self] r in
+            switch r {
+            case .failure(let e): completion(.failure(e))
+            case .success(let o): completion(.success(self?.authResult(o) ?? ("", AuthUser())))
+            }
         }
-        return obj
     }
 
-    func login(_ u: String, _ p: String) async throws -> (token: String, user: AuthUser) {
-        let o = try await request("/api/login", method: "POST", body: ["username": u, "password": p])
-        let uo = dict(o["user"])
-        return (str(o["token"]), AuthUser(userId: str(uo["userId"]), username: str(uo["username"]), nickname: str(uo["nickname"])))
+    func register(_ u: String, _ p: String,
+                  completion: @escaping (Result<(String, AuthUser), NetError>) -> Void) {
+        request("/api/register", method: "POST", body: ["username": u, "password": p]) { [weak self] r in
+            switch r {
+            case .failure(let e): completion(.failure(e))
+            case .success(let o): completion(.success(self?.authResult(o) ?? ("", AuthUser())))
+            }
+        }
     }
 
-    func register(_ u: String, _ p: String) async throws -> (token: String, user: AuthUser) {
-        let o = try await request("/api/register", method: "POST", body: ["username": u, "password": p])
-        let uo = dict(o["user"])
-        return (str(o["token"]), AuthUser(userId: str(uo["userId"]), username: str(uo["username"]), nickname: str(uo["nickname"])))
+    func me(_ token: String, completion: @escaping (Result<AuthUser, NetError>) -> Void) {
+        request("/api/me", token: token) { r in
+            switch r {
+            case .failure(let e): completion(.failure(e))
+            case .success(let o):
+                let uo = dict(o["user"])
+                completion(.success(AuthUser(userId: str(uo["userId"]),
+                                             username: str(uo["username"]),
+                                             nickname: str(uo["nickname"]))))
+            }
+        }
     }
 
-    func me(_ token: String) async throws -> AuthUser {
-        let o = try await request("/api/me", token: token)
-        let uo = dict(o["user"])
-        return AuthUser(userId: str(uo["userId"]), username: str(uo["username"]), nickname: str(uo["nickname"]))
-    }
-
-    func createRoom(_ token: String) async throws -> String {
-        let o = try await request("/api/rooms", method: "POST", body: ["config": [:]], token: token)
-        return str(o["code"])
+    func createRoom(_ token: String, completion: @escaping (Result<String, NetError>) -> Void) {
+        request("/api/rooms", method: "POST", body: ["config": [String: Any]()], token: token) { r in
+            switch r {
+            case .failure(let e): completion(.failure(e))
+            case .success(let o): completion(.success(str(o["code"])))
+            }
+        }
     }
 }
 
-// WebSocket 客户端：请求-响应匹配 + state/event 推送 + 心跳 + 重连
-@MainActor
-class WSClient: ObservableObject {
+// MARK: - WebSocket（纯回调，不使用 async/await）
+
+final class WSClient: ObservableObject {
     @Published var connected = false
     @Published var state: JSONObject? = nil
     @Published var lastEvent: JSONObject? = nil
@@ -123,14 +196,30 @@ class WSClient: ObservableObject {
     private var retryTimer: Timer?
     private var retry = 0
     private var wanted = false
-    private var roomCode: String? = nil
-    private var session: URLSession!
+    private var roomCode: String?
+    private var session: URLSession
 
-    init() { session = URLSession(configuration: .default) }
+    init() {
+        let cfg = URLSessionConfiguration.default
+        cfg.timeoutIntervalForRequest = 30
+        session = URLSession(configuration: cfg)
+    }
+
+    // 保证回调在主线程调用
+    private func onMain(_ block: @escaping () -> Void) {
+        if Thread.isMainThread { block() } else { DispatchQueue.main.async(execute: block) }
+    }
+
+    private func makeTimer(_ interval: TimeInterval, repeats: Bool, _ handler: @escaping () -> Void) -> Timer {
+        let t = Timer(timeInterval: interval, repeats: repeats) { _ in handler() }
+        RunLoop.main.add(t, forMode: .common)
+        return t
+    }
 
     func connect(token: String) {
         self.token = token
         wanted = true
+        Trace.log("ws.connect")
         open()
     }
 
@@ -138,9 +227,10 @@ class WSClient: ObservableObject {
         wanted = false
         roomCode = nil
         stopTimers()
-        task?.cancel()
+        task?.cancel(with: .goingAway, reason: nil)
         task = nil
         connected = false
+        statusText = "未连接"
         let p = pending; pending.removeAll()
         for (_, cb) in p { cb(.failure(.ws("连接已断开"))) }
     }
@@ -152,29 +242,31 @@ class WSClient: ObservableObject {
 
     private func open() {
         guard wanted, !token.isEmpty else { return }
-        task?.cancel()
-        let t = session.webSocketTask(with: NetConfig.wsURL(token: token))
+        guard let url = NetConfig.wsURL(token: token) else {
+            Trace.log("ws.open url build failed")
+            return
+        }
+        task?.cancel(with: .goingAway, reason: nil)
+        let t = session.webSocketTask(with: url)
         task = t
         t.resume()
         statusText = "连接中…"
+        Trace.log("ws.open resume")
         receiveLoop(t)
         startPing()
     }
 
     private func startPing() {
         pingTimer?.invalidate()
-        pingTimer = Timer.scheduledTimer(withTimeInterval: 20, repeats: true) { [weak self] _ in
-            guard let self = self else { return }
-            Task { @MainActor in
-                self.sendRaw(["type": "ping"])
-            }
+        pingTimer = makeTimer(20, repeats: true) { [weak self] in
+            self?.sendRaw(["type": "ping"])
         }
     }
 
     private func receiveLoop(_ t: URLSessionWebSocketTask) {
         t.receive { [weak self] result in
             guard let self = self else { return }
-            Task { @MainActor in
+            self.onMain {
                 switch result {
                 case .success(let msg):
                     var text = ""
@@ -185,7 +277,8 @@ class WSClient: ObservableObject {
                     }
                     self.handle(text)
                     if self.task === t { self.receiveLoop(t) }
-                case .failure:
+                case .failure(let err):
+                    Trace.log("ws.receive fail \(err.localizedDescription)")
                     if self.task === t { self.onClosed() }
                 }
             }
@@ -200,16 +293,15 @@ class WSClient: ObservableObject {
         pingTimer?.invalidate(); pingTimer = nil
         guard wanted else { return }
         retry += 1
-        let delay = min(Double(pow(2.0, Double(min(retry, 4)))), 10.0)
+        let delay = min(pow(2.0, Double(min(retry, 4))), 10.0)
         statusText = "重连中…"
-        retryTimer = Timer.scheduledTimer(withTimeInterval: delay, repeats: false) { [weak self] _ in
-            Task { @MainActor in self?.open() }
-        }
+        Trace.log("ws.reconnect in \(Int(delay))s")
+        retryTimer = makeTimer(delay, repeats: false) { [weak self] in self?.open() }
     }
 
     private func handle(_ text: String) {
         guard let d = text.data(using: .utf8),
-              let o = (try? JSONSerialization.jsonObject(with: d) as? JSONObject) else { return }
+              let o = (try? JSONSerialization.jsonObject(with: d)) as? JSONObject else { return }
         switch str(o["type"]) {
         case "res":
             let id = str(o["id"])
@@ -231,7 +323,7 @@ class WSClient: ObservableObject {
         case "replaced":
             statusText = "账号在别处登录"
             wanted = false
-            task?.cancel()
+            task?.cancel(with: .goingAway, reason: nil)
         default:
             break
         }
@@ -240,31 +332,41 @@ class WSClient: ObservableObject {
     private func sendRaw(_ obj: JSONObject) {
         guard let t = task, t.state == .running,
               let d = try? JSONSerialization.data(withJSONObject: obj) else { return }
-        t.send(.data(d)) { _ in }
+        t.send(.data(d)) { err in
+            if let err = err { Trace.log("ws.send fail \(err.localizedDescription)") }
+        }
     }
 
-    func request(_ action: String, _ data: JSONObject = [:]) async throws -> JSONObject {
-        guard let t = task, t.state == .running else { throw NetError.ws("连接中，请稍后再试") }
+    func request(_ action: String, _ data: JSONObject = [:],
+                 completion: @escaping (Result<JSONObject, NetError>) -> Void) {
+        guard let t = task, t.state == .running else {
+            completion(.failure(.ws("连接中，请稍后再试")))
+            return
+        }
         seq += 1
         let id = "c-\(seq)"
-        return try await withCheckedThrowingContinuation { cont in
-            pending[id] = { result in cont.resume(with: result) }
-            sendRaw(["type": "req", "id": id, "action": action, "data": data])
-            Task { @MainActor in
-                try? await Task.sleep(nanoseconds: 10_000_000_000)
-                if let cb = self.pending.removeValue(forKey: id) {
-                    cb(.failure(.ws("请求超时")))
-                }
+        pending[id] = completion
+        sendRaw(["type": "req", "id": id, "action": action, "data": data])
+        scheduleTimeout(id: id)
+    }
+
+    private func scheduleTimeout(id: String) {
+        _ = makeTimer(10, repeats: false) { [weak self] in
+            guard let self = self else { return }
+            if let cb = self.pending.removeValue(forKey: id) {
+                cb(.failure(.ws("请求超时")))
             }
         }
     }
 
-    func joinRoom(_ code: String) async throws -> JSONObject {
+    func joinRoom(_ code: String, completion: @escaping (Result<JSONObject, NetError>) -> Void) {
         roomCode = code
-        return try await request("room.join", ["code": code])
+        request("room.join", ["code": code], completion: completion)
     }
 
     func rejoinIfNeeded() {
-        if let c = roomCode { Task { @MainActor in _ = try? await joinRoom(c) } }
+        if let c = roomCode {
+            request("room.join", ["code": c]) { _ in }
+        }
     }
 }
