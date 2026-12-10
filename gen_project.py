@@ -19,6 +19,7 @@ ID = {
     "TGT_CFG_LIST": pid(7), "PROJ_DEBUG": pid(8), "PROJ_RELEASE": pid(9),
     "TGT_DEBUG": pid(10), "TGT_RELEASE": pid(11), "SOURCES_BUILD": pid(12),
     "FRAMEWORKS_BUILD": pid(13), "RESOURCES_BUILD": pid(14), "PLIST_REF": pid(15),
+    "PLIST_BUILD": pid(16),
 }
 
 # 源文件：显示名、相对路径
@@ -42,7 +43,7 @@ for i, (name, _) in enumerate(sources):
         f"{bid(i)} /* {name} in Sources */ = {{isa = PBXBuildFile; fileRef = {fid(i)} /* {name} */; }};"
     )
 build_file_lines.append(
-    f'{ID["PLIST_REF"]} /* Info.plist in Resources */ = {{isa = PBXBuildFile; fileRef = {ID["PLIST_REF"]} /* Info.plist */; }};'
+    f'{ID["PLIST_BUILD"]} /* Info.plist in Resources */ = {{isa = PBXBuildFile; fileRef = {ID["PLIST_REF"]} /* Info.plist */; }};'
 )
 
 # 文件引用 section
@@ -168,7 +169,7 @@ pbx = f'''// !$*UTF8*$!
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				{ID["PLIST_REF"]} /* Info.plist in Resources */,
+				{ID["PLIST_BUILD"]} /* Info.plist in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		}};
