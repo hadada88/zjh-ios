@@ -5,7 +5,6 @@ struct ZhaJinHuaAppApp: App {
     @State private var mode: String
     @StateObject private var engine = GameEngine()
     @State private var crashReport: String? = nil
-    @Environment(\.scenePhase) private var scenePhase
 
     init() {
         // 1. 先装崩溃捕获（必须在任何业务代码之前）
@@ -33,6 +32,20 @@ struct ZhaJinHuaAppApp: App {
         ) { _ in
             Trace.log("app.willTerminate")
         }
+        _ = NotificationCenter.default.addObserver(
+            forName: UIApplication.didEnterBackgroundNotification,
+            object: nil,
+            queue: .main
+        ) { _ in
+            Trace.log("app.background")
+        }
+        _ = NotificationCenter.default.addObserver(
+            forName: UIApplication.didBecomeActiveNotification,
+            object: nil,
+            queue: .main
+        ) { _ in
+            Trace.log("app.active")
+        }
 
         Trace.log("app.init done mode=\(_mode.wrappedValue) crash=\(prev == nil ? "no" : "yes")")
     }
@@ -50,14 +63,6 @@ struct ZhaJinHuaAppApp: App {
                     OnlineView(mode: $mode)
                 } else {
                     OfflineWrapper(engine: engine, mode: $mode)
-                }
-            }
-            .onChange(of: scenePhase) { phase in
-                switch phase {
-                case .active: Trace.log("scene.active")
-                case .background: Trace.log("scene.background")
-                case .inactive: Trace.log("scene.inactive")
-                @unknown default: break
                 }
             }
         }
