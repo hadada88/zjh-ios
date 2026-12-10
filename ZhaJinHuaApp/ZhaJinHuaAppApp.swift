@@ -5,6 +5,10 @@ struct ZhaJinHuaAppApp: App {
     @AppStorage("zjh_mode") private var mode = "online"
     @StateObject private var engine = GameEngine()
 
+    init() {
+        CrashGuard.install()
+    }
+
     var body: some Scene {
         WindowGroup {
             if mode == "online" {

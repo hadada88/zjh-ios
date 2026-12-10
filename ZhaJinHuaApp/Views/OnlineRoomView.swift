@@ -42,7 +42,7 @@ struct OnlineRoomView: View {
 
             if model.ws.state == nil {
                 VStack(spacing: 12) {
-                    ProgressView().tint(.white)
+                    ProgressView().progressViewStyle(.circular).foregroundColor(.white)
                     Text("正在进入房间…").foregroundColor(.white.opacity(0.7))
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {

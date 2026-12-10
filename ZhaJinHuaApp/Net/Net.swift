@@ -65,7 +65,14 @@ class HttpAPI {
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.timeoutInterval = 15
         if let b = body { req.httpBody = try? JSONSerialization.data(withJSONObject: b) }
-        let (data, resp) = try await URLSession.shared.data(for: req)
+        // 用 dataTask + continuation（iOS 13+），避免 iOS 15 专属的 data(for:) 在旧系统触发 unrecognized selector 崩溃
+        let (data, resp) = try await withCheckedThrowingContinuation { cont in
+            URLSession.shared.dataTask(with: req) { d, r, e in
+                if let e = e { cont.resume(throwing: NetError.network(e.localizedDescription)) }
+                else if let d = d, let r = r { cont.resume(returning: (d, r)) }
+                else { cont.resume(throwing: NetError.network("网络无响应")) }
+            }.resume()
+        }
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
         let obj = (try? JSONSerialization.jsonObject(with: data) as? JSONObject) ?? [:]
         if code < 200 || code >= 300 || obj["ok"] as? Bool == false {

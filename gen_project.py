@@ -25,6 +25,7 @@ ID = {
 # 源文件：显示名、相对路径
 sources = [
     ("ZhaJinHuaAppApp.swift", "ZhaJinHuaAppApp.swift"),
+    ("CrashGuard.swift", "CrashGuard.swift"),
     ("Card.swift", "Models/Card.swift"),
     ("Deck.swift", "Models/Deck.swift"),
     ("GameEngine.swift", "Models/GameEngine.swift"),
@@ -207,7 +208,7 @@ pbx = f'''// !$*UTF8*$!
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				GCC_OPTIMIZATION_LEVEL = 0;
-				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 14.0;
 				SDKROOT = iphoneos;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
@@ -223,7 +224,7 @@ pbx = f'''// !$*UTF8*$!
 				COPY_PHASE_STRIP = NO;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
-				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 14.0;
 				SDKROOT = iphoneos;
 				SWIFT_COMPILATION_MODE = wholemodule;
 				SWIFT_OPTIMIZATION_LEVEL = "-O";

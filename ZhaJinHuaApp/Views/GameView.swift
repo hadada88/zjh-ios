@@ -134,7 +134,7 @@ struct GameView: View {
                         }
                     }
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.automatic)
             }
         }
     }
