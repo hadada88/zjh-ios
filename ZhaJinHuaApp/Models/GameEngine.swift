@@ -144,7 +144,7 @@ final class GameEngine: ObservableObject {
         let cmp = HandEvaluator.compare(mine, theirs)
 
         if cmp > 0 {
-            target.folded = true
+            players[targetIndex].folded = true
             addLog("比牌：你的 \(mine.description) 胜 \(target.name)")
             message = "比牌获胜！"
         } else {
