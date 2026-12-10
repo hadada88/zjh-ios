@@ -30,6 +30,9 @@ sources = [
     ("GameEngine.swift", "Models/GameEngine.swift"),
     ("CardView.swift", "Views/CardView.swift"),
     ("GameView.swift", "Views/GameView.swift"),
+    ("Net.swift", "Net/Net.swift"),
+    ("OnlineView.swift", "Views/OnlineView.swift"),
+    ("OnlineRoomView.swift", "Views/OnlineRoomView.swift"),
 ]
 
 TAB4 = "\t\t\t\t"

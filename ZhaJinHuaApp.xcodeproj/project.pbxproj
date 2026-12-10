@@ -13,6 +13,9 @@
 		A30000000000000000000003 /* GameEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000003 /* GameEngine.swift */; };
 		A30000000000000000000004 /* CardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000004 /* CardView.swift */; };
 		A30000000000000000000005 /* GameView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000005 /* GameView.swift */; };
+		A30000000000000000000006 /* Net.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000006 /* Net.swift */; };
+		A30000000000000000000007 /* OnlineView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000007 /* OnlineView.swift */; };
+		A30000000000000000000008 /* OnlineRoomView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000008 /* OnlineRoomView.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -22,6 +25,9 @@
 		A20000000000000000000003 /* GameEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Models/GameEngine.swift"; sourceTree = "<group>"; };
 		A20000000000000000000004 /* CardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Views/CardView.swift"; sourceTree = "<group>"; };
 		A20000000000000000000005 /* GameView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Views/GameView.swift"; sourceTree = "<group>"; };
+		A20000000000000000000006 /* Net.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Net/Net.swift"; sourceTree = "<group>"; };
+		A20000000000000000000007 /* OnlineView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Views/OnlineView.swift"; sourceTree = "<group>"; };
+		A20000000000000000000008 /* OnlineRoomView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Views/OnlineRoomView.swift"; sourceTree = "<group>"; };
 		A1000000000000000000000F /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		A10000000000000000000005 /* ZhaJinHuaApp.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = ZhaJinHuaApp.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
@@ -47,6 +53,9 @@
 				A20000000000000000000003 /* GameEngine.swift */,
 				A20000000000000000000004 /* CardView.swift */,
 				A20000000000000000000005 /* GameView.swift */,
+				A20000000000000000000006 /* Net.swift */,
+				A20000000000000000000007 /* OnlineView.swift */,
+				A20000000000000000000008 /* OnlineRoomView.swift */,
 				A1000000000000000000000F /* Info.plist */,
 			);
 			path = ZhaJinHuaApp;
@@ -133,6 +142,9 @@
 				A30000000000000000000003 /* GameEngine.swift in Sources */,
 				A30000000000000000000004 /* CardView.swift in Sources */,
 				A30000000000000000000005 /* GameView.swift in Sources */,
+				A30000000000000000000006 /* Net.swift in Sources */,
+				A30000000000000000000007 /* OnlineView.swift in Sources */,
+				A30000000000000000000008 /* OnlineRoomView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
