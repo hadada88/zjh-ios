@@ -1,5 +1,7 @@
 import SwiftUI
 
+// MARK: - 房间页（视觉对齐网页版 RoomScreen.vue）
+
 struct OnlineRoomView: View {
     @ObservedObject var model: OnlineModel
     let code: String
@@ -8,273 +10,470 @@ struct OnlineRoomView: View {
     private var hand: JSONObject { dict(view["hand"]) }
     private var seats: [Any] { arr(view["seats"]) }
     private var me: JSONObject { dict(view["me"]) }
-    private var mySeat: Int { int(me["seatIndex"]) }
     private var phase: String { str(view["phase"]) }
     private var isOwner: Bool { bool(me["isOwner"]) }
-    private var config: JSONObject { dict(view["config"]) }
     private var actions: JSONObject { dict(hand["actions"]) }
     private var myCards: [Card] { cardsFrom(hand["myCards"]) }
     private var myType: String { str(dict(hand["myCards"])["label"]) }
     private var players: [JSONObject] { arr(hand["players"]).map { dict($0) } }
+    private var visible: [JSONObject] { arr(hand["visible"]).map { dict($0) } }
     private var pot: Int { int(hand["pot"]) }
     private var currentBet: Int { int(hand["currentBet"]) }
     private var turnSeat: Int { int(hand["turnSeat"]) }
+    private var handNo: Int { max(1, int(view["handNo"])) }
+
+    /// 未入座时 me.seatIndex 为 null，不能当成 0 号座
+    private var seatedIndex: Int? {
+        guard let v = me["seatIndex"], !(v is NSNull) else { return nil }
+        return int(v)
+    }
+    private var mySeat: Int { seatedIndex ?? -1 }
     private var myTurn: Bool { turnSeat == mySeat && mySeat >= 0 }
+    private var seatCount: Int { 15 }
 
     var body: some View {
-        VStack(spacing: 0) {
-            // 顶栏
-            HStack {
-                Button { model.ws.disconnect(); model.stage = .lobby } label: {
-                    Image(systemName: "chevron.left").foregroundColor(.white)
+        ZStack {
+            RoomBackground()
+            VStack(spacing: 0) {
+                topBar
+                GeometryReader { geo in
+                    tableLayer(geo.size)
                 }
-                VStack(spacing: 2) {
-                    Text("房间 \(code.uppercased())").font(.headline).foregroundColor(.white)
-                    Text("\(model.ws.statusText) · 第 \(int(view["handNo"])) 局").font(.caption2).foregroundColor(.white.opacity(0.6))
-                }
-                Spacer()
-                Button { UIPasteboard.general.string = code; model.showToast("房间号已复制") } label: {
-                    Image(systemName: "doc.on.doc").foregroundColor(.white)
+                bottomPanel
+            }
+            if let sm = view["summary"] {
+                summaryOverlay(dict(sm))
+            }
+        }
+    }
+
+    // MARK: 顶栏
+
+    private var topBar: some View {
+        HStack(spacing: 10) {
+            Button {
+                model.ws.disconnect()
+                model.stage = .lobby
+            } label: {
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 16, weight: .semibold))
+                    .frame(width: 34, height: 34)
+            }
+            VStack(alignment: .leading, spacing: 1) {
+                Text("房间 \(code.uppercased())")
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundColor(Theme.text)
+                HStack(spacing: 4) {
+                    Circle()
+                        .fill(model.ws.connected ? Theme.ok : Theme.danger)
+                        .frame(width: 5, height: 5)
+                    Text("\(model.ws.statusText) · 第 \(handNo) 局")
+                        .font(.system(size: 10))
+                        .foregroundColor(Theme.muted)
                 }
             }
-            .padding(.horizontal, 16).padding(.vertical, 10)
-            .background(Color.black.opacity(0.3))
+            Spacer()
+            Button {
+                UIPasteboard.general.string = code
+                model.showToast("房间号已复制")
+            } label: {
+                Image(systemName: "doc.on.doc")
+                    .font(.system(size: 14))
+                    .frame(width: 34, height: 34)
+            }
+        }
+        .foregroundColor(Theme.text)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background(Color.black.opacity(0.35))
+        .overlay(Rectangle().fill(Theme.line).frame(height: 1), alignment: .bottom)
+    }
 
-            if model.ws.state == nil {
-                VStack(spacing: 12) {
-                    ProgressView().progressViewStyle(.circular).foregroundColor(.white)
-                    Text("正在进入房间…").foregroundColor(.white.opacity(0.7))
-                }.frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                ScrollView {
-                    VStack(spacing: 16) {
-                        // 奖池
-                        VStack(spacing: 4) {
-                            Text("奖池").font(.caption).foregroundColor(.white.opacity(0.6))
-                            Text("\(pot)").font(.system(size: 34, weight: .heavy)).foregroundColor(.yellow)
-                            if phase == "playing" { Text("当前注 \(currentBet)").font(.caption2).foregroundColor(.white.opacity(0.5)) }
-                        }.padding(.top, 10)
+    // MARK: 牌桌
 
-                        // 座位（2 列网格）
-                        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
-                            ForEach(0..<max(seats.count, 2), id: \.self) { i in
-                                if i < seats.count { seatCard(dict(seats[i]), i) }
-                                else { emptySeat(i) }
-                            }
-                        }.padding(.horizontal, 16)
+    private func tableLayer(_ size: CGSize) -> some View {
+        let cx = size.width / 2
+        let cy = size.height / 2 - 4
+        let a = min(size.width * 0.40, 152)
+        let b = min(size.height * 0.41, 190)
 
-                        // 我的手牌
-                        myCardsSection
+        return ZStack {
+            // 木纹外框
+            Ellipse()
+                .fill(LinearGradient(colors: [Theme.woodTop,
+                                              Color(red: 0.306, green: 0.176, blue: 0.071),
+                                              Theme.woodDeep],
+                                     startPoint: .top, endPoint: .bottom))
+                .frame(width: a * 2 + 30, height: b * 2 + 30)
+                .shadow(color: .black.opacity(0.6), radius: 16, x: 0, y: 10)
 
-                        // 操作区
-                        actionSection
+            // 绒布
+            Ellipse()
+                .fill(RadialGradient(
+                    colors: [Theme.feltMid,
+                             Color(red: 0.106, green: 0.455, blue: 0.286),
+                             Color(red: 0.067, green: 0.322, blue: 0.204),
+                             Theme.feltDeep],
+                    center: .init(x: 0.5, y: 0.42), startRadius: 8, endRadius: a * 1.5))
+                .frame(width: a * 2, height: b * 2)
+                .overlay(Ellipse().stroke(Color(red: 0.831, green: 0.675, blue: 0.333), lineWidth: 2))
+                .shadow(color: .black.opacity(0.5), radius: 10, x: 0, y: 4)
 
-                        // 阶段按钮（准备/开始/机器人）
-                        phaseSection
+            // 桌面水印
+            Text("炸金花")
+                .font(.system(size: 20, weight: .black))
+                .foregroundColor(.white.opacity(0.12))
+                .position(x: cx, y: cy - b * 0.42)
 
-                        if let summary = view["summary"] {
-                            summaryBox(dict(summary))
-                        }
+            // 奖池
+            VStack(spacing: 2) {
+                Text("奖池").font(.system(size: 10)).foregroundColor(Theme.muted)
+                Text("\(pot)")
+                    .font(.system(size: 26, weight: .heavy))
+                    .foregroundColor(Theme.goldL)
+                if phase == "playing" {
+                    Text("当前注 \(currentBet)")
+                        .font(.system(size: 10))
+                        .foregroundColor(Theme.muted)
+                } else if phase == "waiting" {
+                    Text("等待开始").font(.system(size: 10)).foregroundColor(Theme.muted)
+                }
+            }
+            .position(x: cx, y: cy)
+
+            // 座位
+            ForEach(0..<seatCount, id: \.self) { i in
+                seatCard(i)
+                    .position(seatPoint(i, cx: cx, cy: cy, a: a, b: b))
+            }
+        }
+        .frame(width: size.width, height: size.height)
+    }
+
+    /// 椭圆跑道：我的座位固定在正下方，其余顺时针排列
+    private func seatPoint(_ i: Int, cx: CGFloat, cy: CGFloat, a: CGFloat, b: CGFloat) -> CGPoint {
+        let n = seatCount
+        let base = mySeat >= 0 ? mySeat : 0
+        let k = ((i - base) % n + n) % n
+        let ang = Double.pi / 2 + Double(k) * (2 * Double.pi / Double(n))
+        return CGPoint(x: cx + a * CGFloat(cos(ang)), y: cy + b * CGFloat(sin(ang)))
+    }
+
+    // MARK: 座位
+
+    private func seatCard(_ i: Int) -> some View {
+        let s: JSONObject = i < seats.count ? dict(seats[i]) : [:]
+        let occupied = !s.isEmpty
+        let isMe = i == mySeat
+        let p = players.first { int($0["seatIndex"]) == i }
+        let pstate = str(p?["state"] ?? "")
+        let vis = visible.first { int($0["seatIndex"]) == i }
+        let chips = int(s["chips"])
+        let nick = str(s["nickname"])
+        let isBot = bool(s["isBot"])
+        let online = bool(s["online"])
+        let ready = bool(s["ready"])
+        let isTurn = turnSeat == i
+        let canCompare = myTurn && i != mySeat &&
+            arr(dict(actions["compare"])["targets"]).map { int($0) }.contains(i)
+
+        return VStack(spacing: 2) {
+            ZStack {
+                Circle()
+                    .fill(LinearGradient(colors: [Color(red: 0.18, green: 0.45, blue: 0.33),
+                                                  Color(red: 0.09, green: 0.28, blue: 0.20)],
+                                         startPoint: .topLeading, endPoint: .bottomTrailing))
+                    .frame(width: 30, height: 30)
+                    .overlay(Circle().stroke(occupied ? Theme.line : Color.white.opacity(0.15),
+                                             lineWidth: isMe || isTurn ? 1.8 : 1))
+                if occupied {
+                    Text(isBot ? "🤖" : String(nick.prefix(1)).uppercased())
+                        .font(.system(size: isBot ? 13 : 12, weight: .bold))
+                        .foregroundColor(Theme.text)
+                } else {
+                    Image(systemName: "plus")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(Color.white.opacity(0.32))
+                }
+
+                if occupied && pstate == "folded" {
+                    Text("弃")
+                        .font(.system(size: 7, weight: .bold))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 3).padding(.vertical, 1)
+                        .background(Color.black.opacity(0.7))
+                        .clipShape(Capsule())
+                        .offset(y: 17)
+                } else if occupied && ready && phase == "waiting" {
+                    Text("备")
+                        .font(.system(size: 7, weight: .bold))
+                        .foregroundColor(Color(red: 0.05, green: 0.2, blue: 0.12))
+                        .padding(.horizontal, 3).padding(.vertical, 1)
+                        .background(Theme.ok)
+                        .clipShape(Capsule())
+                        .offset(y: 17)
+                } else if occupied && !online && !isBot {
+                    Text("离线")
+                        .font(.system(size: 6, weight: .bold))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 3).padding(.vertical, 1)
+                        .background(Theme.danger.opacity(0.85))
+                        .clipShape(Capsule())
+                        .offset(y: 17)
+                }
+            }
+
+            if occupied {
+                HStack(spacing: 1) {
+                    if i == 0 && isOwner { Text("♛").font(.system(size: 7)).foregroundColor(Theme.gold) }
+                    Text(nick)
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .foregroundColor(isMe ? Theme.goldL : Theme.text)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .frame(maxWidth: 50)
+                }
+                Text("\(chips)")
+                    .font(.system(size: 8, weight: .medium))
+                    .foregroundColor(Theme.gold.opacity(0.9))
+            }
+
+            if let v = vis {
+                let cs = cardsFrom(dict(v)["cards"])
+                if !cs.isEmpty {
+                    HStack(spacing: -4) {
+                        ForEach(cs) { c in CardView(card: c, width: 13) }
                     }
                 }
             }
+
+            if canCompare {
+                Text("比牌")
+                    .font(.system(size: 8, weight: .bold))
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 6).padding(.vertical, 2)
+                    .background(Theme.danger)
+                    .clipShape(Capsule())
+                    .onTapGesture { model.req("game.compare", ["targetSeat": i]) }
+            }
         }
+        .frame(width: 56)
+        .padding(.vertical, 3)
         .background(
-            LinearGradient(colors: [Color(red: 0.05, green: 0.2, blue: 0.12), Color.black], startPoint: .top, endPoint: .bottom)
-                .ignoresSafeArea()
+            RoundedRectangle(cornerRadius: 10)
+                .fill(isMe ? Color.white.opacity(0.10) : Color.black.opacity(0.18))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10)
+                .stroke(isTurn ? Theme.goldL : (isMe ? Theme.gold.opacity(0.7) : Color.clear),
+                        lineWidth: isTurn ? 1.8 : 1.2)
+        )
+        .shadow(color: isTurn ? Theme.gold.opacity(0.6) : .clear, radius: isTurn ? 8 : 0)
+        .onTapGesture {
+            guard !occupied, mySeat < 0 else { return }
+            model.req("seat.sit", ["seatIndex": i])
+        }
+    }
+
+    // MARK: 底部面板
+
+    private var bottomPanel: some View {
+        VStack(spacing: 8) {
+            handRow
+            actionRow
+            phaseRow
+        }
+        .padding(.horizontal, 12)
+        .padding(.top, 6)
+        .padding(.bottom, 6)
+        .frame(maxWidth: .infinity)
+        .background(
+            LinearGradient(colors: [Color.black.opacity(0.05), Color.black.opacity(0.55)],
+                           startPoint: .top, endPoint: .bottom)
         )
     }
 
-    // 单个座位
-    private func seatCard(_ s: JSONObject, _ i: Int) -> some View {
-        let isMe = i == mySeat
-        let p = players.first { int($0["seatIndex"]) == i }
-        let state = str(p?["state"] ?? "")
-        let seen = bool(p?["seen"] ?? false)
-        let bet = int(p?["bet"] ?? 0)
-        let chips = int(s["chips"])
-        let online = bool(s["online"])
-        let isBot = bool(s["isBot"])
-        let ready = bool(s["ready"])
-        let visible = arr(hand["visible"]).first { int(dict($0)["seatIndex"]) == i }
-        let showCards = visible != nil && p?["seatIndex"] != nil
-
-        return VStack(spacing: 6) {
-            HStack(spacing: 4) {
-                Text(isBot ? "🤖" : (online ? "🟢" : "⚪️"))
-                Text(str(s["nickname"])).font(.subheadline.weight(.semibold)).foregroundColor(isMe ? .yellow : .white)
-                    .lineLimit(1)
-            }
-            if showCards {
-                HStack(spacing: -6) {
-                    ForEach(cardsFrom(dict(visible)["cards"]), id: \.id) { c in
-                        CardView(card: c, width: 34)
+    private var handRow: some View {
+        Group {
+            if !myCards.isEmpty {
+                HStack(alignment: .center, spacing: 10) {
+                    HStack(spacing: -12) {
+                        ForEach(myCards) { c in CardView(card: c, width: 62) }
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("我的牌型").font(.system(size: 10)).foregroundColor(Theme.muted)
+                        Text(typeName(myType))
+                            .font(.system(size: 17, weight: .heavy))
+                            .foregroundColor(Theme.goldL)
+                    }
+                    Spacer()
+                    if let idx = seatedIndex {
+                        Text("座位 \(idx + 1)")
+                            .font(.system(size: 10))
+                            .foregroundColor(Theme.muted)
                     }
                 }
-            } else if let st = p, int(st["seatIndex"]) == i, state != "folded" {
-                HStack(spacing: -6) {
-                    ForEach(0..<3, id: \.self) { _ in CardView(faceUp: false, width: 34) }
-                }
             } else {
-                Text(seatStatus(s, i, state)).font(.caption2).foregroundColor(.white.opacity(0.5)).frame(height: 48)
-            }
-            HStack(spacing: 8) {
-                if bet > 0 { Text("注 \(bet)").font(.caption2).foregroundColor(.orange) }
-                Text("\(chips)").font(.caption2).foregroundColor(.white.opacity(0.6))
-            }
-            if myTurn && compareTargets().contains(i) {
-                Button("比牌") { model.req("game.compare", ["targetSeat": i]) }
-                    .font(.caption2).padding(.horizontal, 10).padding(.vertical, 4)
-                    .background(Color.purple).foregroundColor(.white).cornerRadius(8)
-            }
-        }
-        .padding(8)
-        .frame(maxWidth: .infinity)
-        .background(Color.white.opacity(isMe ? 0.16 : 0.07))
-        .cornerRadius(12)
-        .overlay(RoundedRectangle(cornerRadius: 12).stroke(isMe ? Color.yellow.opacity(0.7) : Color.clear, lineWidth: 1.5))
-    }
-
-    private func emptySeat(_ i: Int) -> some View {
-        VStack(spacing: 6) {
-            Image(systemName: "plus").foregroundColor(.white.opacity(0.3))
-            Text("空位").font(.caption2).foregroundColor(.white.opacity(0.4))
-        }
-        .padding(8).frame(maxWidth: .infinity, minHeight: 100)
-        .background(Color.white.opacity(0.04)).cornerRadius(12)
-        .onTapGesture {
-            if mySeat < 0 { model.req("seat.sit", ["seatIndex": i]) }
-        }
-    }
-
-    private func seatStatus(_ s: JSONObject, _ i: Int, _ state: String) -> String {
-        if isOwner && bool(s["ready"]) { return "已准备" }
-        if bool(s["isBot"]) { return "机器人" }
-        if !bool(s["online"]) { return "掉线" }
-        if state == "folded" { return "已弃牌" }
-        if phase == "waiting" { return bool(s["ready"]) ? "已准备" : "未准备" }
-        return ""
-    }
-
-    // 我的手牌区
-    private var myCardsSection: some View {
-        VStack(spacing: 8) {
-            if myCards.isEmpty {
-                Text(str(view["phase"]) == "playing" ? "闷牌中（点看牌）" : "等待开局")
-                    .font(.subheadline).foregroundColor(.white.opacity(0.6))
-            } else {
-                HStack(spacing: -8) {
-                    ForEach(myCards, id: \.id) { c in CardView(card: c, width: 56) }
+                HStack {
+                    Text(phase == "playing" ? "闷牌中 · 点「看牌」查看底牌" : "等待开局…")
+                        .font(.system(size: 12))
+                        .foregroundColor(Theme.muted)
+                    Spacer()
                 }
-                Text("我的牌型：\(typeName(myType))").font(.subheadline.weight(.bold)).foregroundColor(.yellow)
             }
-        }.frame(minHeight: 100)
+        }
+        .frame(minHeight: 86)
     }
 
-    // 操作按钮
-    private var actionSection: some View {
-        VStack(spacing: 10) {
+    private var actionRow: some View {
+        Group {
             if myTurn && !hand.isEmpty {
-                HStack(spacing: 10) {
-                    if bool(hand["canLook"]) {
-                        btn("看牌", .blue) { model.req("game.look") }
+                let call = dict(actions["call"])
+                let allIn = dict(actions["allIn"])
+                let raiseList = arr(actions["raise"]).map { dict($0) }
+                VStack(spacing: 6) {
+                    HStack(spacing: 8) {
+                        if bool(hand["canLook"]) {
+                            GradButton(title: "看牌", style: .blue) { model.req("game.look") }
+                        }
+                        if !call.isEmpty {
+                            GradButton(title: "跟注 \(int(call["cost"]))", style: .green) { model.req("game.call") }
+                        }
+                        if bool(hand["canFold"]) {
+                            GradButton(title: "弃牌", style: .gray) { model.req("game.fold") }
+                        }
+                        if !allIn.isEmpty {
+                            GradButton(title: "全下 \(int(allIn["cost"]))", style: .gold) { model.req("game.allIn") }
+                        }
                     }
-                    let call = dict(actions["call"])
-                    if !call.isEmpty {
-                        btn("跟注 \(int(call["cost"]))", .green) { model.req("game.call") }
-                    }
-                    if bool(hand["canFold"]) {
-                        btn("弃牌", .gray) { model.req("game.fold") }
-                    }
-                    let allIn = dict(actions["allIn"])
-                    if !allIn.isEmpty {
-                        btn("全下 \(int(allIn["cost"]))", .orange) { model.req("game.allIn") }
-                    }
-                }
-                // 加注档位
-                let raise = arr(actions["raise"]).map { dict($0) }
-                if !raise.isEmpty {
-                    VStack(spacing: 6) {
-                        Text("加注到").font(.caption2).foregroundColor(.white.opacity(0.6))
-                        HStack(spacing: 8) {
-                            ForEach(0..<raise.count, id: \.self) { ri in
-                                Button("\(int(raise[ri]["to"]))") { model.req("game.raise", ["to": int(raise[ri]["to"])]) }
-                                    .font(.caption.weight(.semibold)).padding(.horizontal, 12).padding(.vertical, 7)
-                                    .background(Color.red.opacity(0.85)).foregroundColor(.white).cornerRadius(8)
+                    if !raiseList.isEmpty {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 6) {
+                                Text("加注到")
+                                    .font(.system(size: 10))
+                                    .foregroundColor(Theme.muted)
+                                ForEach(0..<raiseList.count, id: \.self) { ri in
+                                    Button {
+                                        model.req("game.raise", ["to": int(raiseList[ri]["to"])])
+                                    } label: {
+                                        Text("\(int(raiseList[ri]["to"]))")
+                                            .font(.system(size: 12, weight: .bold))
+                                            .foregroundColor(Color(red: 0.23, green: 0.15, blue: 0.01))
+                                            .padding(.horizontal, 12).padding(.vertical, 6)
+                                            .background(LinearGradient(colors: [Theme.goldL, Theme.gold],
+                                                                       startPoint: .top, endPoint: .bottom))
+                                            .clipShape(Capsule())
+                                    }
+                                    .buttonStyle(.plain)
+                                }
                             }
                         }
                     }
                 }
             } else if phase == "playing" {
-                Text("等待其他玩家操作…").font(.caption).foregroundColor(.white.opacity(0.5))
+                HStack {
+                    Text(turnSeat >= 0 ? "等待其他玩家操作…" : "等待发牌…")
+                        .font(.system(size: 11))
+                        .foregroundColor(Theme.muted)
+                    Spacer()
+                }
+                .frame(minHeight: 42)
             }
-        }.padding(.horizontal, 16)
-    }
-
-    private func btn(_ title: String, _ color: Color, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title).font(.subheadline.weight(.semibold)).padding(.horizontal, 14).padding(.vertical, 10)
-                .background(color).foregroundColor(.white).cornerRadius(9)
         }
     }
 
-    private func compareTargets() -> [Int] {
-        arr(dict(actions["compare"])["targets"]).map { int($0) }
-    }
-
-    // 准备 / 开始 / 机器人 / 下一局
-    private var phaseSection: some View {
-        VStack(spacing: 10) {
+    private var phaseRow: some View {
+        Group {
             if phase == "waiting" {
-                HStack(spacing: 10) {
+                HStack(spacing: 8) {
                     if mySeat >= 0 && !isOwner {
                         let myReady = mySeat < seats.count ? bool(dict(seats[mySeat])["ready"]) : false
-                        btn(myReady ? "取消准备" : "准备", .green) {
+                        GradButton(title: myReady ? "取消准备" : "准备", style: myReady ? .gray : .green) {
                             model.req("room.ready", ["ready": !myReady])
                         }
                     } else if mySeat < 0 {
-                        btn("坐下", .blue) { model.req("seat.sit", ["seatIndex": firstEmptySeat()]) }
+                        GradButton(title: "快速入座", style: .blue) {
+                            model.req("seat.sit", ["seatIndex": firstEmptySeat()])
+                        }
                     }
-                    if isOwner { btn("开始游戏", .red) { model.req("room.start") } }
-                }
-                if isOwner {
-                    btn("添加机器人", .purple) { model.req("room.addBot") }
+                    if isOwner {
+                        GradButton(title: "开始游戏", style: .red) { model.req("room.start") }
+                        GradButton(title: "加机器人", style: .gray) { model.req("room.addBot") }
+                    }
                 }
             } else if phase == "finished" {
-                HStack(spacing: 10) {
-                    if isOwner { btn("下一局", .red) { model.req("room.restart") } }
-                    btn("返回大厅", .gray) { model.ws.disconnect(); model.stage = .lobby }
+                HStack(spacing: 8) {
+                    if isOwner {
+                        GradButton(title: "下一局", style: .red) { model.req("room.restart") }
+                    }
+                    GradButton(title: "返回大厅", style: .gray) {
+                        model.ws.disconnect()
+                        model.stage = .lobby
+                    }
                 }
             }
-        }.padding(.horizontal, 16).padding(.bottom, 20)
+        }
     }
 
     private func firstEmptySeat() -> Int {
-        for i in 0..<max(seats.count, 2) {
+        for i in 0..<seatCount {
             if i >= seats.count || dict(seats[i]).isEmpty { return i }
         }
         return 0
     }
 
-    private func summaryBox(_ s: JSONObject) -> some View {
-        VStack(spacing: 6) {
-            Text("本局结算").font(.headline).foregroundColor(.yellow)
-            ForEach(0..<arr(s["deltas"]).count, id: \.self) { di in
-                let d = dict(arr(s["deltas"])[di])
-                HStack {
-                    Text(str(d["nickname"])).foregroundColor(.white)
-                    Spacer()
-                    let net = int(d["net"])
-                    Text(net >= 0 ? "+\(net)" : "\(net)").foregroundColor(net >= 0 ? .green : .red)
-                }.font(.subheadline)
+    // MARK: 结算浮层
+
+    private func summaryOverlay(_ s: JSONObject) -> some View {
+        ZStack {
+            Color.black.opacity(0.6).ignoresSafeArea()
+            VStack(spacing: 12) {
+                Text("本局结算")
+                    .font(.system(size: 18, weight: .heavy))
+                    .foregroundColor(Theme.goldL)
+                VStack(spacing: 8) {
+                    ForEach(0..<arr(s["deltas"]).count, id: \.self) { di in
+                        let d = dict(arr(s["deltas"])[di])
+                        let net = int(d["net"])
+                        HStack {
+                            Text(str(d["nickname"]))
+                                .font(.system(size: 14))
+                                .foregroundColor(Theme.text)
+                            Spacer()
+                            Text(net >= 0 ? "+\(net)" : "\(net)")
+                                .font(.system(size: 14, weight: .bold))
+                                .foregroundColor(net >= 0 ? Theme.ok : Color(red: 1, green: 0.48, blue: 0.4))
+                        }
+                    }
+                }
+                .padding(14)
+                .background(Color.white.opacity(0.06))
+                .clipShape(RoundedRectangle(cornerRadius: 14))
+                .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.line, lineWidth: 1))
+
+                if isOwner {
+                    GradButton(title: "下一局", style: .red) { model.req("room.restart") }
+                }
             }
-        }.padding().background(Color.white.opacity(0.08)).cornerRadius(12).padding(.horizontal, 16)
+            .padding(20)
+            .frame(maxWidth: 320)
+            .background(Color(red: 0.055, green: 0.125, blue: 0.098))
+            .clipShape(RoundedRectangle(cornerRadius: 18))
+            .overlay(RoundedRectangle(cornerRadius: 18).stroke(Theme.line, lineWidth: 1))
+        }
     }
 }
 
-// 安全下标
-extension Array {
-    subscript(safe index: Int) -> Element? {
-        indices.contains(index) ? self[index] : nil
+// MARK: - 背景
+
+struct RoomBackground: View {
+    var body: some View {
+        ZStack {
+            Theme.bg
+            RadialGradient(colors: [Theme.bgTop, Theme.bg.opacity(0.98)],
+                           center: .init(x: 0.5, y: 0.05),
+                           startRadius: 10, endRadius: 520)
+        }
+        .ignoresSafeArea()
     }
 }

@@ -18,7 +18,7 @@ enum NetConfig {
 
     static func wsURL(token: String) -> URL? {
         guard var c = URLComponents(string: base + "/ws") else { return nil }
-        // 关键：URLSessionWebSocketTask 只接受 ws / wss，用 https 会抛 NSGenericException 直接崩
+        // 关键：URLSessionWebSocketTask 只接受 ws / wss，用 https 会抛 NSGenericException 崩溃
         if c.scheme == "https" { c.scheme = "wss" }
         else if c.scheme == "http" { c.scheme = "ws" }
         guard c.scheme == "wss" || c.scheme == "ws" else { return nil }
@@ -68,7 +68,7 @@ enum NetError: LocalizedError {
     }
 }
 
-// MARK: - HTTP（纯回调，不使用 async/await）
+// MARK: - HTTP（纯回调）
 
 final class HttpAPI {
     static let shared = HttpAPI()
@@ -84,7 +84,6 @@ final class HttpAPI {
         session = URLSession(configuration: cfg)
     }
 
-    /// 通用请求。completion 一定在主线程回调。
     func request(_ path: String,
                  method: String = "GET",
                  body: JSONObject? = nil,
@@ -119,9 +118,8 @@ final class HttpAPI {
                let parsed = anyObj as? JSONObject {
                 obj = parsed
             }
-            Trace.log("HTTP< \(code) \(path) bytes=\(data?.count ?? 0)")
+            Trace.log("HTTP< \(code) \(path)")
 
-            // 注意：必须用可选比较。字段缺失时不能判定为失败
             if code < 200 || code >= 300 || (obj["ok"] as? Bool) == false {
                 let e = dict(obj["error"])
                 let msg = str(e["message"]).isEmpty ? "请求失败（HTTP \(code)）" : str(e["message"])
@@ -184,32 +182,46 @@ final class HttpAPI {
     }
 }
 
-// MARK: - WebSocket（纯回调，不使用 async/await）
+// MARK: - WebSocket（回调 + 握手就绪队列）
 
-final class WSClient: ObservableObject {
+final class WSClient: NSObject, ObservableObject, URLSessionWebSocketDelegate {
     @Published var connected = false
     @Published var state: JSONObject? = nil
     @Published var lastEvent: JSONObject? = nil
     @Published var statusText = "未连接"
+    /// WS 握手是否完成（didOpen 回调后置 true）
+    @Published var ready = false
 
     private var task: URLSessionWebSocketTask?
     private var token = ""
     private var seq = 0
     private var pending: [String: (Result<JSONObject, NetError>) -> Void] = [:]
+
+    private struct OutItem {
+        let id: String
+        let action: String
+        let data: JSONObject
+        let completion: (Result<JSONObject, NetError>) -> Void
+    }
+    /// 未就绪时暂存的请求，握手完成后自动补发（解决"进房间就提示连接中"）
+    private var outbox: [OutItem] = []
+
     private var pingTimer: Timer?
     private var retryTimer: Timer?
     private var retry = 0
     private var wanted = false
     private var roomCode: String?
-    private var session: URLSession
+    private var session: URLSession!
 
-    init() {
+    override init() {
+        super.init()
         let cfg = URLSessionConfiguration.default
         cfg.timeoutIntervalForRequest = 30
-        session = URLSession(configuration: cfg)
+        session = URLSession(configuration: cfg, delegate: self, delegateQueue: nil)
     }
 
-    // 保证回调在主线程调用
+    // MARK: 主线程辅助
+
     private func onMain(_ block: @escaping () -> Void) {
         if Thread.isMainThread { block() } else { DispatchQueue.main.async(execute: block) }
     }
@@ -220,15 +232,43 @@ final class WSClient: ObservableObject {
         return t
     }
 
+    // MARK: URLSessionWebSocketDelegate
+
+    func urlSession(_ session: URLSession,
+                    webSocketTask: URLSessionWebSocketTask,
+                    didOpenWithProtocol p: String?) {
+        onMain { [weak self] in
+            guard let self = self else { return }
+            Trace.log("ws.didOpen")
+            self.ready = true
+            self.statusText = "已连接"
+            self.flushOutbox()
+        }
+    }
+
+    func urlSession(_ session: URLSession,
+                    webSocketTask: URLSessionWebSocketTask,
+                    didCloseWith closeCode: URLSessionWebSocketTask.CloseCode,
+                    reason: Data?) {
+        onMain { [weak self] in
+            Trace.log("ws.didClose \(closeCode.rawValue)")
+            self?.ready = false
+        }
+    }
+
+    // MARK: 连接管理
+
     func connect(token: String) {
         self.token = token
         wanted = true
+        ready = false
         Trace.log("ws.connect")
         open()
     }
 
     func disconnect() {
         wanted = false
+        ready = false
         roomCode = nil
         stopTimers()
         task?.cancel(with: .goingAway, reason: nil)
@@ -237,6 +277,8 @@ final class WSClient: ObservableObject {
         statusText = "未连接"
         let p = pending; pending.removeAll()
         for (_, cb) in p { cb(.failure(.ws("连接已断开"))) }
+        let q = outbox; outbox.removeAll()
+        for it in q { it.completion(.failure(.ws("连接已断开"))) }
     }
 
     private func stopTimers() {
@@ -251,13 +293,13 @@ final class WSClient: ObservableObject {
             statusText = "连接地址异常"
             return
         }
-        // 二次防御：scheme 不是 ws/wss 时直接返回，绝不再交给 URLSession 抛异常崩溃
         guard url.scheme == "wss" || url.scheme == "ws" else {
             Trace.log("ws.open invalid scheme=\(url.scheme ?? "nil")")
             statusText = "连接地址异常"
             return
         }
         task?.cancel(with: .goingAway, reason: nil)
+        ready = false
         let t = session.webSocketTask(with: url)
         task = t
         t.resume()
@@ -299,8 +341,11 @@ final class WSClient: ObservableObject {
     private func onClosed() {
         task = nil
         connected = false
+        ready = false
         let p = pending; pending.removeAll()
         for (_, cb) in p { cb(.failure(.ws("连接已断开"))) }
+        let q = outbox; outbox.removeAll()
+        for it in q { it.completion(.failure(.ws("连接已断开，请重进房间"))) }
         pingTimer?.invalidate(); pingTimer = nil
         guard wanted else { return }
         retry += 1
@@ -324,6 +369,7 @@ final class WSClient: ObservableObject {
             }
         case "state":
             connected = true
+            ready = true
             retry = 0
             statusText = "已连接"
             state = dict(o["data"])
@@ -348,25 +394,52 @@ final class WSClient: ObservableObject {
         }
     }
 
+    // MARK: 请求
+
     func request(_ action: String, _ data: JSONObject = [:],
                  completion: @escaping (Result<JSONObject, NetError>) -> Void) {
-        guard let t = task, t.state == .running else {
-            completion(.failure(.ws("连接中，请稍后再试")))
+        guard wanted else {
+            completion(.failure(.ws("未连接")))
             return
         }
         seq += 1
         let id = "c-\(seq)"
-        pending[id] = completion
-        sendRaw(["type": "req", "id": id, "action": action, "data": data])
-        scheduleTimeout(id: id)
+
+        if !ready || task == nil {
+            // 握手未完成：排队，等 didOpen 后自动补发
+            Trace.log("ws.queue \(action)")
+            outbox.append(OutItem(id: id, action: action, data: data, completion: completion))
+            _ = makeTimer(12, repeats: false) { [weak self] in
+                guard let self = self else { return }
+                if let idx = self.outbox.firstIndex(where: { $0.id == id }) {
+                    let it = self.outbox.remove(at: idx)
+                    it.completion(.failure(.ws("连接超时，请检查网络后重试")))
+                }
+            }
+            return
+        }
+        sendRequest(id: id, action: action, data: data, completion: completion)
     }
 
-    private func scheduleTimeout(id: String) {
+    private func sendRequest(id: String, action: String, data: JSONObject,
+                            completion: @escaping (Result<JSONObject, NetError>) -> Void) {
+        pending[id] = completion
+        sendRaw(["type": "req", "id": id, "action": action, "data": data])
         _ = makeTimer(10, repeats: false) { [weak self] in
             guard let self = self else { return }
             if let cb = self.pending.removeValue(forKey: id) {
                 cb(.failure(.ws("请求超时")))
             }
+        }
+    }
+
+    private func flushOutbox() {
+        guard ready else { return }
+        let items = outbox
+        outbox.removeAll()
+        if !items.isEmpty { Trace.log("ws.flush \(items.count)") }
+        for it in items {
+            sendRequest(id: it.id, action: it.action, data: it.data, completion: it.completion)
         }
     }
 
