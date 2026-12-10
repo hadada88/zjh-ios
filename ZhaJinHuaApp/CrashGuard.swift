@@ -1,41 +1,55 @@
 import Foundation
 
-private let zjhCrashKey = "zjh_last_crash"
+// 崩溃日志文件（App 沙盒 Documents）
+private let zjhCrashFile: String = {
+    let dir = NSSearchPathForDirectoriesInDomains(.documentDirectory, .userDomainMask, true).first ?? NSTemporaryDirectory()
+    return (dir as NSString).appendingPathComponent("crash.txt")
+}()
 
-// 全局 C 函数指针（不能捕获上下文）
+// async-signal-safe：用 open/write 写文件，signal handler 里绝不用 UserDefaults/Foundation
+private func zjhSafeWrite(_ text: String) {
+    var bytes = Array(text.utf8)
+    bytes.append(10)
+    let fd = zjhCrashFile.withCString { open($0, O_WRONLY | O_CREAT | O_TRUNC, 0o666) }
+    if fd >= 0 {
+        _ = bytes.withUnsafeBufferPointer { write(fd, $0.baseAddress, $0.count) }
+        close(fd)
+    }
+}
+
 private func zjhSignalHandler(_ sig: Int32) {
     let name: String
     switch sig {
-    case SIGABRT: name = "SIGABRT (运行时异常)"
-    case SIGSEGV: name = "SIGSEGV (内存访问)"
+    case SIGABRT: name = "SIGABRT (运行时异常 / fatalError)"
+    case SIGSEGV: name = "SIGSEGV (非法内存访问)"
     case SIGILL:  name = "SIGILL (非法指令)"
+    case SIGBUS:  name = "SIGBUS (总线错误)"
+    case SIGTRAP: name = "SIGTRAP (断点陷阱)"
     default:      name = "Signal \(sig)"
     }
-    UserDefaults.standard.set(name, forKey: zjhCrashKey)
+    zjhSafeWrite(name)
 }
 
 private func zjhExceptionHandler(_ ex: NSException) {
-    UserDefaults.standard.set("EXC: \(ex.name) - \(ex.reason)", forKey: zjhCrashKey)
+    zjhSafeWrite("NSException: \(ex.name) - \(ex.reason)")
 }
 
-// 轻量崩溃捕获：崩溃原因写入 UserDefaults，下次启动显示，避免无限闪退且便于定位
 enum CrashGuard {
-    static let crashKey = zjhCrashKey
-
     static func install() {
         NSSetUncaughtExceptionHandler(zjhExceptionHandler)
         signal(SIGABRT, zjhSignalHandler)
         signal(SIGSEGV, zjhSignalHandler)
         signal(SIGILL,  zjhSignalHandler)
+        signal(SIGBUS,  zjhSignalHandler)
+        signal(SIGTRAP, zjhSignalHandler)
     }
 
-    static func mark(_ s: String) {
-        UserDefaults.standard.set(s, forKey: zjhCrashKey)
-    }
-
-    static func take() -> String? {
-        let s = UserDefaults.standard.string(forKey: zjhCrashKey)
-        if s != nil { UserDefaults.standard.removeObject(forKey: zjhCrashKey) }
+    static func readCrash() -> String? {
+        guard let s = try? String(contentsOfFile: zjhCrashFile, encoding: .utf8), !s.isEmpty else { return nil }
         return s
+    }
+
+    static func clearCrash() {
+        try? FileManager.default.removeItem(atPath: zjhCrashFile)
     }
 }

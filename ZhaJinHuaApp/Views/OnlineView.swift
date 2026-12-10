@@ -187,16 +187,11 @@ struct AuthView: View {
     @State private var username = ""
     @State private var password = ""
     @State private var isRegister = false
-    @State private var lastCrash: String? = CrashGuard.take()
     var body: some View {
         VStack(spacing: 20) {
             Spacer()
             Text("炸金花").font(.system(size: 46, weight: .heavy)).foregroundColor(.yellow)
             Text(isRegister ? "注册新账号" : "登录账号").font(.title2).foregroundColor(.white)
-            if let crash = lastCrash {
-                Text("上次异常：\(crash)").font(.caption2).foregroundColor(.orange)
-                    .padding(.horizontal).onTapGesture { lastCrash = nil }
-            }
             VStack(spacing: 12) {
                 TextField("账号（3-16 位字母数字）", text: $username)
                     .textFieldStyle(.roundedBorder).autocapitalization(.none).disableAutocorrection(true)
