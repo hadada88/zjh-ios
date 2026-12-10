@@ -42,7 +42,7 @@ struct OnlineRoomView: View {
 
             if model.ws.state == nil {
                 VStack(spacing: 12) {
-                    ProgressView().color(.white)
+                    ProgressView().tint(.white)
                     Text("正在进入房间…").foregroundColor(.white.opacity(0.7))
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -197,8 +197,8 @@ struct OnlineRoomView: View {
                     VStack(spacing: 6) {
                         Text("加注到").font(.caption2).foregroundColor(.white.opacity(0.6))
                         HStack(spacing: 8) {
-                            ForEach(raise, id: \.self) { r in
-                                Button("\(int(r["to"]))") { Task { await model.req("game.raise", ["to": int(r["to"])]) } }
+                            ForEach(0..<raise.count, id: \.self) { ri in
+                                Button("\(int(raise[ri]["to"]))") { Task { await model.req("game.raise", ["to": int(raise[ri]["to"])]) } }
                                     .font(.caption.weight(.semibold)).padding(.horizontal, 12).padding(.vertical, 7)
                                     .background(Color.red.opacity(0.85)).foregroundColor(.white).cornerRadius(8)
                             }
@@ -259,8 +259,8 @@ struct OnlineRoomView: View {
     private func summaryBox(_ s: JSONObject) -> some View {
         VStack(spacing: 6) {
             Text("本局结算").font(.headline).foregroundColor(.yellow)
-            ForEach(arr(s["deltas"]), id: \.self) { d0 in
-                let d = dict(d0)
+            ForEach(0..<arr(s["deltas"]).count, id: \.self) { di in
+                let d = dict(arr(s["deltas"])[di])
                 HStack {
                     Text(str(d["nickname"])).foregroundColor(.white)
                     Spacer()

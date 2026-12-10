@@ -65,7 +65,7 @@ class HttpAPI {
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.timeoutInterval = 15
         if let b = body { req.httpBody = try? JSONSerialization.data(withJSONObject: b) }
-        let (data, resp) = try await URLSession.shared.dataTask(for: req)
+        let (data, resp) = try await URLSession.shared.data(for: req)
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
         let obj = (try? JSONSerialization.jsonObject(with: data) as? JSONObject) ?? [:]
         if code < 200 || code >= 300 || obj["ok"] as? Bool == false {
