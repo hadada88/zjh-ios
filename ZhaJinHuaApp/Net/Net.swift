@@ -66,7 +66,7 @@ class HttpAPI {
         req.timeoutInterval = 15
         if let b = body { req.httpBody = try? JSONSerialization.data(withJSONObject: b) }
         // 用 dataTask + continuation（iOS 13+），避免 iOS 15 专属的 data(for:) 在旧系统触发 unrecognized selector 崩溃
-        let (data, resp) = try await withCheckedThrowingContinuation { cont in
+        let (data, resp): (Data, URLResponse) = try await withCheckedThrowingContinuation { (cont: CheckedContinuation<(Data, URLResponse), Error>) in
             URLSession.shared.dataTask(with: req) { d, r, e in
                 if let e = e { cont.resume(throwing: NetError.network(e.localizedDescription)) }
                 else if let d = d, let r = r { cont.resume(returning: (d, r)) }

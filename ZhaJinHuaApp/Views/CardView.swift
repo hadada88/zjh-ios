@@ -33,7 +33,7 @@ struct CardView: View {
                 .padding(4)
             } else {
                 RoundedRectangle(cornerRadius: 6)
-                    .fill(LinearGradient(colors: [.blue, .indigo], startPoint: .topLeading, endPoint: .bottomTrailing))
+                    .fill(LinearGradient(colors: [.blue, Color(red: 0.29, green: 0.18, blue: 0.61)], startPoint: .topLeading, endPoint: .bottomTrailing))
                     .overlay(
                         RoundedRectangle(cornerRadius: 6)
                             .stroke(Color.white.opacity(0.6), lineWidth: 1.5)

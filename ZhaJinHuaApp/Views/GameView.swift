@@ -154,7 +154,7 @@ struct SettingsView: View {
     var body: some View {
         NavigationView {
             Form {
-                Section("规则") {
+                Section(header: Text("规则")) {
                     Stepper("底注：\(engine.config.baseBet)", value: $engine.config.baseBet, in: 5...200, step: 5)
                     Toggle("A23 算顺子", isOn: $engine.config.a23)
                     Toggle("235 吃豹子", isOn: $engine.config.special235)
