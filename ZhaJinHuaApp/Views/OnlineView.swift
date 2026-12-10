@@ -46,6 +46,7 @@ final class OnlineModel: ObservableObject {
     @Published var roomCodeInput = ""
     @Published var toast = ""
     @Published var busy = false
+    @Published var myRooms: [MyRoom] = []
 
     private var bag = Set<AnyCancellable>()
 
@@ -76,6 +77,7 @@ final class OnlineModel: ObservableObject {
                 self.user = u
                 self.ws.connect(token: self.token)
                 self.stage = .lobby
+                self.loadMyRooms()
             case .failure(let e):
                 Trace.log("restore.fail \(e.localizedDescription)")
                 self.token = ""
@@ -103,6 +105,7 @@ final class OnlineModel: ObservableObject {
                 UserDefaults.standard.set(pair.0, forKey: NetConfig.tokenKey)
                 self.ws.connect(token: pair.0)
                 self.stage = .lobby
+                self.loadMyRooms()
             }
         }
         if register { HttpAPI.shared.register(u, p, completion: done) }
@@ -112,8 +115,39 @@ final class OnlineModel: ObservableObject {
     func logout() {
         token = ""
         UserDefaults.standard.removeObject(forKey: NetConfig.tokenKey)
+        myRooms = []
         ws.disconnect()
         stage = .auth
+    }
+
+    /// 拉取「我的房间」列表
+    func loadMyRooms() {
+        guard !token.isEmpty else { return }
+        HttpAPI.shared.myRooms(token) { [weak self] r in
+            guard let self = self else { return }
+            switch r {
+            case .success(let list):
+                self.myRooms = list
+                Trace.log("myRooms \(list.count)")
+            case .failure(let e):
+                Trace.log("myRooms.fail \(e.localizedDescription)")
+            }
+        }
+    }
+
+    /// 解散自己的房间，立刻释放额度
+    func deleteRoom(_ code: String) {
+        HttpAPI.shared.deleteRoom(code, token: token) { [weak self] r in
+            guard let self = self else { return }
+            switch r {
+            case .success:
+                Trace.log("deleteRoom.ok \(code)")
+                self.showToast("已解散房间 \(code.uppercased())")
+                self.loadMyRooms()
+            case .failure(let e):
+                self.showToast(e.localizedDescription)
+            }
+        }
     }
 
     func createRoom() {
@@ -125,9 +159,11 @@ final class OnlineModel: ObservableObject {
             switch r {
             case .success(let code):
                 Trace.log("createRoom.ok \(code)")
+                self.loadMyRooms()
                 self.enterRoom(code)
             case .failure(let e):
                 self.showToast(e.localizedDescription)
+                self.loadMyRooms()
             }
         }
     }
@@ -311,7 +347,7 @@ struct OnlineMenu: View {
 
             Spacer()
 
-            Text("TrollStore 版 · v1.1")
+            Text("TrollStore 版 · v1.4")
                 .font(.system(size: 10))
                 .foregroundColor(Theme.muted.opacity(0.6))
                 .padding(.bottom, 16)
@@ -446,6 +482,30 @@ struct LobbyView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 16))
                 .overlay(RoundedRectangle(cornerRadius: 16).stroke(Theme.line, lineWidth: 1))
 
+                // 我的房间：房主可以直接进去继续，或解散释放额度
+                if !model.myRooms.isEmpty {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            Text("我的房间")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundColor(Theme.muted)
+                            Spacer()
+                            Text("\(model.myRooms.count) / 5")
+                                .font(.system(size: 11))
+                                .foregroundColor(Theme.muted.opacity(0.75))
+                        }
+                        VStack(spacing: 8) {
+                            ForEach(model.myRooms) { room in
+                                myRoomRow(room)
+                            }
+                        }
+                    }
+                    .padding(14)
+                    .background(Color.white.opacity(0.06))
+                    .clipShape(RoundedRectangle(cornerRadius: 16))
+                    .overlay(RoundedRectangle(cornerRadius: 16).stroke(Theme.line, lineWidth: 1))
+                }
+
                 // 加入房间
                 VStack(alignment: .leading, spacing: 10) {
                     Text("加入朋友的桌")
@@ -479,5 +539,59 @@ struct LobbyView: View {
             .padding(.horizontal, 16)
             .padding(.top, 12)
         }
+        .onAppear { model.loadMyRooms() }
+    }
+
+    /// 一行「我的房间」
+    private func myRoomRow(_ room: MyRoom) -> some View {
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(room.code.uppercased())
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundColor(Theme.text)
+                HStack(spacing: 6) {
+                    Text(room.phaseText)
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundColor(room.playing ? Theme.ok : Theme.gold)
+                    Text("\(room.seated) 人")
+                        .font(.system(size: 10))
+                        .foregroundColor(Theme.muted)
+                    Text("\(room.hands) 局")
+                        .font(.system(size: 10))
+                        .foregroundColor(Theme.muted)
+                }
+            }
+            Spacer(minLength: 4)
+
+            Button {
+                model.deleteRoom(room.code)
+            } label: {
+                Text("解散")
+                    .font(.system(size: 11))
+                    .foregroundColor(Theme.muted)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 6)
+                    .overlay(Capsule().stroke(Color.white.opacity(0.16), lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                model.enterRoom(room.code)
+            } label: {
+                Text("进入")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 16)
+                    .frame(height: 34)
+                    .background(LinearGradient(colors: [Color(red: 0.373, green: 0.839, blue: 0.553),
+                                                        Color(red: 0.122, green: 0.478, blue: 0.263)],
+                                               startPoint: .top, endPoint: .bottom))
+                    .clipShape(RoundedRectangle(cornerRadius: 9))
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(10)
+        .background(Color.black.opacity(0.22))
+        .clipShape(RoundedRectangle(cornerRadius: 10))
     }
 }

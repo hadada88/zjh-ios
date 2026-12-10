@@ -62,6 +62,41 @@ struct AuthUser {
     var nickname = ""
 }
 
+/// 大厅「我的房间」条目
+struct MyRoom: Identifiable {
+    let code: String
+    let phase: String
+    let seated: Int
+    let spectators: Int
+    let online: Int
+    let hands: Int
+
+    var id: String { code }
+
+    var phaseText: String {
+        switch phase {
+        case "waiting": return "等待开局"
+        case "playing": return "对局中"
+        case "finished": return "已结束"
+        default: return phase
+        }
+    }
+
+    var playing: Bool { phase == "playing" }
+
+    static func list(from o: JSONObject) -> [MyRoom] {
+        arr(o["rooms"]).map { item in
+            let d = dict(item)
+            return MyRoom(code: str(d["code"]),
+                          phase: str(d["phase"]),
+                          seated: int(d["seated"]),
+                          spectators: int(d["spectators"]),
+                          online: int(d["online"]),
+                          hands: int(d["hands"]))
+        }
+    }
+}
+
 enum NetError: LocalizedError {
     case http(Int, String)
     case network(String)
@@ -183,6 +218,26 @@ final class HttpAPI {
             switch r {
             case .failure(let e): completion(.failure(e))
             case .success(let o): completion(.success(str(o["code"])))
+            }
+        }
+    }
+
+    /// 我名下还在的房间
+    func myRooms(_ token: String, completion: @escaping (Result<[MyRoom], NetError>) -> Void) {
+        request("/api/rooms/mine", token: token) { r in
+            switch r {
+            case .failure(let e): completion(.failure(e))
+            case .success(let o): completion(.success(MyRoom.list(from: o)))
+            }
+        }
+    }
+
+    /// 解散自己的房间（房主）
+    func deleteRoom(_ code: String, token: String, completion: @escaping (Result<Void, NetError>) -> Void) {
+        request("/api/rooms/\(code)", method: "DELETE", token: token) { r in
+            switch r {
+            case .failure(let e): completion(.failure(e))
+            case .success: completion(.success(()))
             }
         }
     }
