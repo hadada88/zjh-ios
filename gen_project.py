@@ -42,9 +42,7 @@ for i, (name, _) in enumerate(sources):
     build_file_lines.append(
         f"{bid(i)} /* {name} in Sources */ = {{isa = PBXBuildFile; fileRef = {fid(i)} /* {name} */; }};"
     )
-build_file_lines.append(
-    f'{ID["PLIST_BUILD"]} /* Info.plist in Resources */ = {{isa = PBXBuildFile; fileRef = {ID["PLIST_REF"]} /* Info.plist */; }};'
-)
+# Info.plist 只由 INFOPLIST_FILE 构建设置处理，不加入 Resources phase，避免重复产出
 
 # 文件引用 section
 fileref_lines = []
@@ -169,7 +167,6 @@ pbx = f'''// !$*UTF8*$!
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				{ID["PLIST_BUILD"]} /* Info.plist in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		}};
