@@ -49,6 +49,7 @@
 				A20000000000000000000005 /* GameView.swift */,
 				A1000000000000000000000F /* Info.plist */,
 			);
+			path = ZhaJinHuaApp;
 			sourceTree = "<group>";
 		};
 		A10000000000000000000003 /* Products */ = {

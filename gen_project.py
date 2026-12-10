@@ -100,6 +100,7 @@ pbx = f'''// !$*UTF8*$!
 			children = (
 {lines_join(main_children, TAB4)}
 			);
+			path = ZhaJinHuaApp;
 			sourceTree = "<group>";
 		}};
 		{ID["PRODUCTS_GROUP"]} /* Products */ = {{
