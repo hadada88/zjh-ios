@@ -7,6 +7,8 @@ struct OnlineRoomView: View {
     let code: String
     /// 已手动关闭过的结算弹窗标识（同一份结算不再重复弹出）
     @State private var closedSummaryKey = ""
+    /// 已收起的单局结果（按局号去重）
+    @State private var closedHandKey = ""
 
     private var view: JSONObject { model.ws.state ?? [:] }
     private var hand: JSONObject { dict(view["hand"]) }
@@ -32,6 +34,9 @@ struct OnlineRoomView: View {
     private var mySeat: Int { seatedIndex ?? -1 }
     private var myTurn: Bool { turnSeat == mySeat && mySeat >= 0 }
     private var seatCount: Int { 15 }
+
+    /// 单局结果（本局结束、下一局未开始时才有值）
+    private var handResult: JSONObject? { dictOrNil(hand["result"]) }
 
     /// 结算数据：仅在本局真正结算后、且内容非空时才算有效
     private var summaryData: JSONObject? {
@@ -60,6 +65,12 @@ struct OnlineRoomView: View {
             }
             if let sm = showSummary {
                 summaryOverlay(sm)
+            } else if let r = handResult, phase != "finished", closedHandKey != "\(handNo)" {
+                VStack {
+                    Spacer()
+                    resultOverlay(r)
+                }
+                .padding(.bottom, 182)
             }
         }
     }
@@ -437,6 +448,117 @@ struct OnlineRoomView: View {
             if i >= seats.count || dict(seats[i]).isEmpty { return i }
         }
         return 0
+    }
+
+    // MARK: 单局结果
+
+    private func resultOverlay(_ r: JSONObject) -> some View {
+        let deltas = arr(r["deltas"]).map { dict($0) }
+        let winners = arr(r["winners"]).map { int($0) }
+        let winnerNames = players
+            .filter { winners.contains(int($0["seatIndex"])) }
+            .map { str($0["nickname"]) }
+
+        return VStack(spacing: 0) {
+            HStack(spacing: 6) {
+                Text("第 \(handNo) 局结束")
+                    .font(.system(size: 13, weight: .heavy))
+                    .foregroundColor(Theme.goldL)
+                Spacer(minLength: 4)
+                Button {
+                    closedHandKey = "\(handNo)"
+                } label: {
+                    Text("收起")
+                        .font(.system(size: 11))
+                        .foregroundColor(Theme.muted)
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 12)
+            .padding(.top, 10)
+            .padding(.bottom, 5)
+
+            Text(winnerNames.isEmpty ? "本局流局" : "赢家 · \(winnerNames.joined(separator: "、"))")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundColor(Theme.text)
+                .padding(.bottom, 8)
+
+            VStack(spacing: 6) {
+                ForEach(0..<players.count, id: \.self) { i in
+                    resultRow(players[i], deltas: deltas, winners: winners)
+                }
+            }
+            .padding(.horizontal, 10)
+
+            if bool(r["showable"]) {
+                Button {
+                    model.req("game.show")
+                } label: {
+                    Text("亮牌给全场")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundColor(Color(red: 0.227, green: 0.149, blue: 0.012))
+                        .frame(maxWidth: .infinity, minHeight: 34)
+                        .background(LinearGradient(colors: [Theme.goldL, Theme.gold, Theme.goldD],
+                                                   startPoint: .top, endPoint: .bottom))
+                        .clipShape(RoundedRectangle(cornerRadius: 9))
+                }
+                .buttonStyle(.plain)
+                .padding(.horizontal, 10)
+                .padding(.top, 8)
+            }
+        }
+        .padding(.bottom, 10)
+        .frame(maxWidth: 330)
+        .background(Color(red: 0.045, green: 0.11, blue: 0.086).opacity(0.97))
+        .clipShape(RoundedRectangle(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.line, lineWidth: 1))
+        .shadow(color: .black.opacity(0.45), radius: 10, x: 0, y: 5)
+    }
+
+    private func resultRow(_ p: JSONObject, deltas: [JSONObject], winners: [Int]) -> some View {
+        let seat = int(p["seatIndex"])
+        let isWin = winners.contains(seat)
+        let delta = deltas.first { int($0["seatIndex"]) == seat }.map { int($0["delta"]) } ?? 0
+        let folded = str(p["state"]) == "folded"
+
+        // 牌面：自己的走 myCards，别人的只有在比牌 / 亮牌 / 喜钱后才拿得到
+        var cards: [Card] = []
+        if seat == mySeat {
+            cards = myCards
+        } else if let v = visible.first(where: { int($0["seatIndex"]) == seat }) {
+            cards = cardsFrom(dict(v)["cards"])
+        }
+
+        return HStack(spacing: 6) {
+            Text(str(p["nickname"]))
+                .font(.system(size: 11, weight: seat == mySeat ? .bold : .regular))
+                .foregroundColor(isWin ? Theme.goldL : Theme.text)
+                .frame(width: 58, alignment: .leading)
+                .lineLimit(1)
+
+            HStack(spacing: 0) {
+                if folded {
+                    Text("弃牌")
+                        .font(.system(size: 9))
+                        .foregroundColor(Theme.muted)
+                } else if cards.isEmpty {
+                    Text("未公开")
+                        .font(.system(size: 9))
+                        .foregroundColor(Theme.muted)
+                } else {
+                    HStack(spacing: -6) {
+                        ForEach(cards) { c in CardView(card: c, width: 22) }
+                    }
+                }
+            }
+            .frame(width: 74, alignment: .leading)
+
+            Spacer(minLength: 2)
+
+            Text(delta >= 0 ? "+\(delta)" : "\(delta)")
+                .font(.system(size: 12, weight: .bold))
+                .foregroundColor(delta >= 0 ? Theme.ok : Color(red: 1, green: 0.48, blue: 0.4))
+        }
     }
 
     // MARK: 结算浮层

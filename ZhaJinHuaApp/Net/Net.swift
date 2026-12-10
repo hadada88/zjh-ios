@@ -1,5 +1,6 @@
 import Foundation
 import Combine
+import UIKit
 
 // MARK: - 配置
 
@@ -269,16 +270,38 @@ final class WSClient: NSObject, ObservableObject, URLSessionWebSocketDelegate {
 
     private var pingTimer: Timer?
     private var retryTimer: Timer?
+    private var watchdog: Timer?
     private var retry = 0
     private var wanted = false
     private var roomCode: String?
     private var session: URLSession!
+    /// 最后一次收到服务端任何消息的时间，用于识别"假死连接"
+    private var lastRecv = Date()
+    /// 是否已经安排了重连，避免 didClose / receive 失败重复触发
+    private var reconnectScheduled = false
 
     override init() {
         super.init()
         let cfg = URLSessionConfiguration.default
         cfg.timeoutIntervalForRequest = 30
         session = URLSession(configuration: cfg, delegate: self, delegateQueue: nil)
+        // 回到前台时连接通常已被系统掐断，主动检查并重连（不用 ScenePhase，避免并发运行时依赖）
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(appDidBecomeActive),
+            name: UIApplication.didBecomeActiveNotification,
+            object: nil
+        )
+    }
+
+    @objc private func appDidBecomeActive() {
+        guard wanted else { return }
+        let stale = Date().timeIntervalSince(lastRecv) > 6
+        if task == nil || stale || !ready {
+            Trace.log("ws.foreground reopen stale=\(stale)")
+            retry = 0
+            reopen()
+        }
     }
 
     // MARK: 主线程辅助
@@ -303,7 +326,15 @@ final class WSClient: NSObject, ObservableObject, URLSessionWebSocketDelegate {
             Trace.log("ws.didOpen")
             self.ready = true
             self.statusText = "已连接"
+            self.retry = 0
+            self.reconnectScheduled = false
+            self.lastRecv = Date()
             self.flushOutbox()
+            // 断线重连后自动回到原房间（服务端保留座位，只会被标记离线）
+            if let c = self.roomCode, self.state != nil {
+                Trace.log("ws.rejoin \(c)")
+                self.request("room.join", ["code": c]) { _ in }
+            }
         }
     }
 
@@ -312,8 +343,11 @@ final class WSClient: NSObject, ObservableObject, URLSessionWebSocketDelegate {
                     didCloseWith closeCode: URLSessionWebSocketTask.CloseCode,
                     reason: Data?) {
         onMain { [weak self] in
+            guard let self = self else { return }
             Trace.log("ws.didClose \(closeCode.rawValue)")
-            self?.ready = false
+            self.ready = false
+            self.connected = false
+            if self.wanted { self.onClosed() }
         }
     }
 
@@ -345,6 +379,33 @@ final class WSClient: NSObject, ObservableObject, URLSessionWebSocketDelegate {
     private func stopTimers() {
         pingTimer?.invalidate(); pingTimer = nil
         retryTimer?.invalidate(); retryTimer = nil
+        watchdog?.invalidate(); watchdog = nil
+    }
+
+    /// 立即丢弃当前连接并重连（不做退避），用于假死检测与回到前台
+    private func reopen() {
+        task?.cancel(with: .goingAway, reason: nil)
+        task = nil
+        ready = false
+        connected = false
+        reconnectScheduled = false
+        retryTimer?.invalidate(); retryTimer = nil
+        pingTimer?.invalidate(); pingTimer = nil
+        open()
+    }
+
+    /// 假死看门狗：超过 45 秒没收到任何消息就判定连接已废，主动重连
+    private func startWatchdog() {
+        watchdog?.invalidate()
+        watchdog = makeTimer(15, repeats: true) { [weak self] in
+            guard let self = self, self.wanted, self.task != nil else { return }
+            let idle = Date().timeIntervalSince(self.lastRecv)
+            if idle > 45 {
+                Trace.log("ws.watchdog idle=\(Int(idle))s")
+                self.statusText = "重连中…"
+                self.reopen()
+            }
+        }
     }
 
     private func open() {
@@ -366,13 +427,15 @@ final class WSClient: NSObject, ObservableObject, URLSessionWebSocketDelegate {
         t.resume()
         statusText = "连接中…"
         Trace.log("ws.open resume")
+        lastRecv = Date()
         receiveLoop(t)
         startPing()
+        startWatchdog()
     }
 
     private func startPing() {
         pingTimer?.invalidate()
-        pingTimer = makeTimer(20, repeats: true) { [weak self] in
+        pingTimer = makeTimer(15, repeats: true) { [weak self] in
             self?.sendRaw(["type": "ping"])
         }
     }
@@ -408,15 +471,22 @@ final class WSClient: NSObject, ObservableObject, URLSessionWebSocketDelegate {
         let q = outbox; outbox.removeAll()
         for it in q { it.completion(.failure(.ws("连接已断开，请重进房间"))) }
         pingTimer?.invalidate(); pingTimer = nil
-        guard wanted else { return }
+        watchdog?.invalidate(); watchdog = nil
+        guard wanted, !reconnectScheduled else { return }
+        reconnectScheduled = true
         retry += 1
         let delay = min(pow(2.0, Double(min(retry, 4))), 10.0)
         statusText = "重连中…"
-        Trace.log("ws.reconnect in \(Int(delay))s")
-        retryTimer = makeTimer(delay, repeats: false) { [weak self] in self?.open() }
+        Trace.log("ws.reconnect in \(Int(delay))s (try \(retry))")
+        retryTimer = makeTimer(delay, repeats: false) { [weak self] in
+            guard let self = self else { return }
+            self.reconnectScheduled = false
+            self.open()
+        }
     }
 
     private func handle(_ text: String) {
+        lastRecv = Date()
         guard let d = text.data(using: .utf8),
               let o = (try? JSONSerialization.jsonObject(with: d)) as? JSONObject else { return }
         switch str(o["type"]) {
