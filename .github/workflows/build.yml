@@ -1,0 +1,48 @@
+name: Build TrollStore IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+
+jobs:
+  build:
+    runs-on: macos-14
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install build tools
+        run: |
+          brew install ldid || true
+
+      - name: Generate Xcode project
+        run: python3 gen_project.py
+
+      - name: Build (Release, unsigned)
+        run: |
+          xcodebuild \
+            -project ZhaJinHuaApp.xcodeproj \
+            -scheme ZhaJinHuaApp \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            build
+
+      - name: Pseudo-sign & package IPA
+        run: |
+          APP="build/Build/Products/Release-iphoneos/ZhaJinHuaApp.app"
+          test -d "$APP" || { echo "app not found"; exit 1; }
+          ldid -Sentitlements.plist "$APP/ZhaJinHuaApp" || true
+          mkdir -p Payload
+          cp -R "$APP" Payload/
+          zip -qry ZhaJinHua-unsigned.ipa Payload
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ZhaJinHua-IPA
+          path: ZhaJinHua-unsigned.ipa
+          if-no-files-found: error
