@@ -4,48 +4,70 @@ import os
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 
-# 稳定 ID（24 位十六进制）
-IDs = {
-    "PROJECT": "A1000000000000000000001",
-    "MAIN_GROUP": "A1000000000000000000002",
-    "PRODUCTS_GROUP": "A1000000000000000000003",
-    "APP_TARGET": "A1000000000000000000004",
-    "PRODUCT_REF": "A1000000000000000000005",
-    "PROJ_CONFIG_LIST": "A1000000000000000000006",
-    "TARGET_CONFIG_LIST": "A1000000000000000000007",
-    "PROJ_DEBUG": "A1000000000000000000008",
-    "PROJ_RELEASE": "A1000000000000000000009",
-    "TGT_DEBUG": "A100000000000000000000A",
-    "TGT_RELEASE": "A100000000000000000000B",
-    "SOURCES_BUILD": "A100000000000000000000C",
-    "FRAMEWORKS_BUILD": "A100000000000000000000D",
-    "RESOURCES_BUILD": "A100000000000000000000E",
-    "INFO_PLIST_REF": "A100000000000000000000F",
+# 稳定 ID（24 位十六进制），全部唯一
+P = "A1000000000000000000"   # 项目级对象前缀
+F = "A2000000000000000000"   # 文件引用前缀
+B = "A3000000000000000000"   # 构建文件前缀
+
+def pid(n): return f"{P}{n:04X}"
+def fid(n): return f"{F}{n:04X}"
+def bid(n): return f"{B}{n:04X}"
+
+ID = {
+    "PROJECT": pid(1), "MAIN_GROUP": pid(2), "PRODUCTS_GROUP": pid(3),
+    "APP_TARGET": pid(4), "PRODUCT_REF": pid(5), "PROJ_CFG_LIST": pid(6),
+    "TGT_CFG_LIST": pid(7), "PROJ_DEBUG": pid(8), "PROJ_RELEASE": pid(9),
+    "TGT_DEBUG": pid(10), "TGT_RELEASE": pid(11), "SOURCES_BUILD": pid(12),
+    "FRAMEWORKS_BUILD": pid(13), "RESOURCES_BUILD": pid(14), "PLIST_REF": pid(15),
 }
 
-# 源文件（相对 ZhaJinHuaApp/ 目录）
+# 源文件：显示名、相对路径
 sources = [
     ("ZhaJinHuaAppApp.swift", "ZhaJinHuaAppApp.swift"),
-    ("Models/Card.swift", "Card.swift"),
-    ("Models/Deck.swift", "Deck.swift"),
-    ("Models/GameEngine.swift", "GameEngine.swift"),
-    ("Views/CardView.swift", "CardView.swift"),
-    ("Views/GameView.swift", "GameView.swift"),
+    ("Card.swift", "Models/Card.swift"),
+    ("Deck.swift", "Models/Deck.swift"),
+    ("GameEngine.swift", "Models/GameEngine.swift"),
+    ("CardView.swift", "Views/CardView.swift"),
+    ("GameView.swift", "Views/GameView.swift"),
 ]
 
-file_refs = []
-build_files = []
-for i, (path, name) in enumerate(sources):
-    fid = f"A20000000000000000000{i:02X}"
-    bid = f"A30000000000000000000{i:02X}"
-    file_refs.append((fid, name, path))
-    build_files.append((bid, fid))
+TAB4 = "\t\t\t\t"
+def lines_join(items, indent="\t\t"):
+    return "\n".join(indent + x for x in items)
 
-def file_ref_block(fid, name, path):
-    return f'''		{fid} /* {name} */ = {{isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "{path}"; sourceTree = "<group>"; }};'''
+# 构建文件 section
+build_file_lines = []
+for i, (name, _) in enumerate(sources):
+    build_file_lines.append(
+        f"{bid(i)} /* {name} in Sources */ = {{isa = PBXBuildFile; fileRef = {fid(i)} /* {name} */; }};"
+    )
+build_file_lines.append(
+    f'{ID["PLIST_REF"]} /* Info.plist in Resources */ = {{isa = PBXBuildFile; fileRef = {ID["PLIST_REF"]} /* Info.plist */; }};'
+)
 
-def build_file_block(bid, fid):
-    return f'''		{bid} /* {[n for f,n,p in file_refs if f==fid][0]} in Sources */ = {{isa = PBXBuildFile; fileRef = {fid} /* {[n for f,n,p in file_refs if f==fid][0]} */; }};'''
+# 文件引用 section
+fileref_lines = []
+for i, (name, path) in enumerate(sources):
+    fileref_lines.append(
+        f'{fid(i)} /* {name} */ = {{isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "{path}"; sourceTree = "<group>"; }};'
+    )
+fileref_lines.append(
+    f'{ID["PLIST_REF"]} /* Info.plist */ = {{isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; }};'
+)
+fileref_lines.append(
+    f'{ID["PRODUCT_REF"]} /* ZhaJinHuaApp.app */ = {{isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = ZhaJinHuaApp.app; sourceTree = BUILT_PRODUCTS_DIR; }};'
+)
+
+# main group children
+main_children = [f'{ID["PRODUCTS_GROUP"]} /* Products */,']
+for i, (name, _) in enumerate(sources):
+    main_children.append(f'{fid(i)} /* {name} */,')
+main_children.append(f'{ID["PLIST_REF"]} /* Info.plist */,')
+
+# sources build phase files
+src_phase = []
+for i, (name, _) in enumerate(sources):
+    src_phase.append(f'{bid(i)} /* {name} in Sources */,')
 
 pbx = f'''// !$*UTF8*$!
 {{
@@ -56,18 +78,15 @@ pbx = f'''// !$*UTF8*$!
 	objects = {{
 
 /* Begin PBXBuildFile section */
-{chr(10).join(build_file_block(b,f) for b,f in build_files)}
-		{IDs["INFO_PLIST_REF"]} /* Info.plist in Resources */ = {{isa = PBXBuildFile; fileRef = {IDs["INFO_PLIST_REF"]} /* Info.plist */; }};
+{lines_join(build_file_lines)}
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
-{chr(10).join(file_ref_block(f,n,p) for f,n,p in file_refs)}
-		{IDs["INFO_PLIST_REF"]} /* Info.plist */ = {{isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; }};
-		{IDs["PRODUCT_REF"]} /* ZhaJinHuaApp.app */ = {{isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = ZhaJinHuaApp.app; sourceTree = BUILT_PRODUCTS_DIR; }};
+{lines_join(fileref_lines)}
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
-		{IDs["FRAMEWORKS_BUILD"]} /* Frameworks */ = {{
+		{ID["FRAMEWORKS_BUILD"]} /* Frameworks */ = {{
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -77,19 +96,17 @@ pbx = f'''// !$*UTF8*$!
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
-		{IDs["MAIN_GROUP"]} = {{
+		{ID["MAIN_GROUP"]} = {{
 			isa = PBXGroup;
 			children = (
-				{IDs["PRODUCTS_GROUP"]} /* Products */,
-				{chr(10).join(chr(9)*4 + f'{f} /* {n} */,' for f,n,p in file_refs)},
-				{chr(9)*3}{IDs["INFO_PLIST_REF"]} /* Info.plist */,
+{lines_join(main_children, TAB4)}
 			);
 			sourceTree = "<group>";
 		}};
-		{IDs["PRODUCTS_GROUP"]} /* Products */ = {{
+		{ID["PRODUCTS_GROUP"]} /* Products */ = {{
 			isa = PBXGroup;
 			children = (
-				{IDs["PRODUCT_REF"]} /* ZhaJinHuaApp.app */,
+				{ID["PRODUCT_REF"]} /* ZhaJinHuaApp.app */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -97,13 +114,13 @@ pbx = f'''// !$*UTF8*$!
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
-		{IDs["APP_TARGET"]} /* ZhaJinHuaApp */ = {{
+		{ID["APP_TARGET"]} /* ZhaJinHuaApp */ = {{
 			isa = PBXNativeTarget;
-			buildConfigurationList = {IDs["TARGET_CONFIG_LIST"]} /* Build configuration list for PBXNativeTarget "ZhaJinHuaApp" */;
+			buildConfigurationList = {ID["TGT_CFG_LIST"]} /* Build configuration list for PBXNativeTarget "ZhaJinHuaApp" */;
 			buildPhases = (
-				{IDs["SOURCES_BUILD"]} /* Sources */,
-				{IDs["FRAMEWORKS_BUILD"]} /* Frameworks */,
-				{IDs["RESOURCES_BUILD"]} /* Resources */,
+				{ID["SOURCES_BUILD"]} /* Sources */,
+				{ID["FRAMEWORKS_BUILD"]} /* Frameworks */,
+				{ID["RESOURCES_BUILD"]} /* Resources */,
 			);
 			buildRules = (
 			);
@@ -111,66 +128,65 @@ pbx = f'''// !$*UTF8*$!
 			);
 			name = ZhaJinHuaApp;
 			productName = ZhaJinHuaApp;
-			productReference = {IDs["PRODUCT_REF"]} /* ZhaJinHuaApp.app */;
+			productReference = {ID["PRODUCT_REF"]} /* ZhaJinHuaApp.app */;
 			productType = "com.apple.product-type.application";
 		}};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
-		{IDs["PROJECT"]} /* Project object */ = {{
+		{ID["PROJECT"]} /* Project object */ = {{
 			isa = PBXProject;
 			attributes = {{
 				BuildIndependentTargetsInParallel = 1;
-				LastUpgradeCheck = 1500;
+				LastUpgradeCheck = 2600;
 				TargetAttributes = {{
-					{IDs["APP_TARGET"]} = {{
-						CreatedOnToolsVersion = 15.0;
+					{ID["APP_TARGET"]} = {{
+						CreatedOnToolsVersion = 26.0;
 					}};
 				}};
 			}};
-			buildConfigurationList = {IDs["PROJ_CONFIG_LIST"]} /* Build configuration list for PBXProject "ZhaJinHuaApp" */;
+			buildConfigurationList = {ID["PROJ_CFG_LIST"]} /* Build configuration list for PBXProject "ZhaJinHuaApp" */;
 			compatibilityVersion = "Xcode 14.0";
-			developmentRegion = zh_CN;
+			developmentRegion = en;
 			hasScannedForEncodings = 0;
 			knownRegions = (
 				en,
 				Base,
-				zh_CN,
 			);
-			mainGroup = {IDs["MAIN_GROUP"]};
-			productRefGroup = {IDs["PRODUCTS_GROUP"]} /* Products */;
+			mainGroup = {ID["MAIN_GROUP"]};
+			productRefGroup = {ID["PRODUCTS_GROUP"]} /* Products */;
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
-				{IDs["APP_TARGET"]} /* ZhaJinHuaApp */,
+				{ID["APP_TARGET"]} /* ZhaJinHuaApp */,
 			);
 		}};
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
-		{IDs["RESOURCES_BUILD"]} /* Resources */ = {{
+		{ID["RESOURCES_BUILD"]} /* Resources */ = {{
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				{IDs["INFO_PLIST_REF"]} /* Info.plist in Resources */,
+				{ID["PLIST_REF"]} /* Info.plist in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		}};
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
-		{IDs["SOURCES_BUILD"]} /* Sources */ = {{
+		{ID["SOURCES_BUILD"]} /* Sources */ = {{
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-{chr(10).join(chr(9)*4 + f'{b} /* {n} in Sources */,' for (b,f),(fid,n,p) in zip(build_files, file_refs))}
+{lines_join(src_phase, TAB4)}
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		}};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin XCBuildConfiguration section */
-		{IDs["PROJ_DEBUG"]} /* Debug */ = {{
+		{ID["PROJ_DEBUG"]} /* Debug */ = {{
 			isa = XCBuildConfiguration;
 			buildSettings = {{
 				ALWAYS_SEARCH_USER_PATHS = NO;
@@ -187,7 +203,7 @@ pbx = f'''// !$*UTF8*$!
 			}};
 			name = Debug;
 		}};
-		{IDs["PROJ_RELEASE"]} /* Release */ = {{
+		{ID["PROJ_RELEASE"]} /* Release */ = {{
 			isa = XCBuildConfiguration;
 			buildSettings = {{
 				ALWAYS_SEARCH_USER_PATHS = NO;
@@ -203,17 +219,14 @@ pbx = f'''// !$*UTF8*$!
 			}};
 			name = Release;
 		}};
-		{IDs["TGT_DEBUG"]} /* Debug */ = {{
+		{ID["TGT_DEBUG"]} /* Debug */ = {{
 			isa = XCBuildConfiguration;
 			buildSettings = {{
-				ASSETCATALOG_COMPILER_APPICON_NAME = "";
-				CODE_SIGN_STYLE = Manual;
 				CODE_SIGNING_ALLOWED = NO;
 				CODE_SIGNING_REQUIRED = NO;
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = ZhaJinHuaApp/Info.plist;
-				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -227,17 +240,14 @@ pbx = f'''// !$*UTF8*$!
 			}};
 			name = Debug;
 		}};
-		{IDs["TGT_RELEASE"]} /* Release */ = {{
+		{ID["TGT_RELEASE"]} /* Release */ = {{
 			isa = XCBuildConfiguration;
 			buildSettings = {{
-				ASSETCATALOG_COMPILER_APPICON_NAME = "";
-				CODE_SIGN_STYLE = Manual;
 				CODE_SIGNING_ALLOWED = NO;
 				CODE_SIGNING_REQUIRED = NO;
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = ZhaJinHuaApp/Info.plist;
-				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -254,27 +264,27 @@ pbx = f'''// !$*UTF8*$!
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
-		{IDs["PROJ_CONFIG_LIST"]} /* Build configuration list for PBXProject "ZhaJinHuaApp" */ = {{
+		{ID["PROJ_CFG_LIST"]} /* Build configuration list for PBXProject "ZhaJinHuaApp" */ = {{
 			isa = XCConfigurationList;
 			buildConfigurations = (
-				{IDs["PROJ_DEBUG"]} /* Debug */,
-				{IDs["PROJ_RELEASE"]} /* Release */,
+				{ID["PROJ_DEBUG"]} /* Debug */,
+				{ID["PROJ_RELEASE"]} /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		}};
-		{IDs["TARGET_CONFIG_LIST"]} /* Build configuration list for PBXNativeTarget "ZhaJinHuaApp" */ = {{
+		{ID["TGT_CFG_LIST"]} /* Build configuration list for PBXNativeTarget "ZhaJinHuaApp" */ = {{
 			isa = XCConfigurationList;
 			buildConfigurations = (
-				{IDs["TGT_DEBUG"]} /* Debug */,
-				{IDs["TGT_RELEASE"]} /* Release */,
+				{ID["TGT_DEBUG"]} /* Debug */,
+				{ID["TGT_RELEASE"]} /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		}};
 /* End XCConfigurationList section */
 	}};
-	rootObject = {IDs["PROJECT"]} /* Project object */;
+	rootObject = {ID["PROJECT"]} /* Project object */;
 }}
 '''
 
