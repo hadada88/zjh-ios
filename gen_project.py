@@ -19,7 +19,7 @@ ID = {
     "TGT_CFG_LIST": pid(7), "PROJ_DEBUG": pid(8), "PROJ_RELEASE": pid(9),
     "TGT_DEBUG": pid(10), "TGT_RELEASE": pid(11), "SOURCES_BUILD": pid(12),
     "FRAMEWORKS_BUILD": pid(13), "RESOURCES_BUILD": pid(14), "PLIST_REF": pid(15),
-    "PLIST_BUILD": pid(16),
+    "PLIST_BUILD": pid(16), "ASSET_REF": pid(17), "ASSET_BUILD": pid(18),
 }
 
 # 源文件：显示名、相对路径
@@ -46,6 +46,10 @@ for i, (name, _) in enumerate(sources):
         f"{bid(i)} /* {name} in Sources */ = {{isa = PBXBuildFile; fileRef = {fid(i)} /* {name} */; }};"
     )
 # Info.plist 只由 INFOPLIST_FILE 构建设置处理，不加入 Resources phase，避免重复产出
+# App 图标：通过 Assets.xcassets 资源目录参与编译
+build_file_lines.append(
+    f'{ID["ASSET_BUILD"]} /* Assets.xcassets in Resources */ = {{isa = PBXBuildFile; fileRef = {ID["ASSET_REF"]} /* Assets.xcassets */; }};'
+)
 
 # 文件引用 section
 fileref_lines = []
@@ -59,12 +63,16 @@ fileref_lines.append(
 fileref_lines.append(
     f'{ID["PRODUCT_REF"]} /* ZhaJinHuaApp.app */ = {{isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = ZhaJinHuaApp.app; sourceTree = BUILT_PRODUCTS_DIR; }};'
 )
+fileref_lines.append(
+    f'{ID["ASSET_REF"]} /* Assets.xcassets */ = {{isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; }};'
+)
 
 # main group children
 main_children = [f'{ID["PRODUCTS_GROUP"]} /* Products */,']
 for i, (name, _) in enumerate(sources):
     main_children.append(f'{fid(i)} /* {name} */,')
 main_children.append(f'{ID["PLIST_REF"]} /* Info.plist */,')
+main_children.append(f'{ID["ASSET_REF"]} /* Assets.xcassets */,')
 
 # sources build phase files
 src_phase = []
@@ -171,6 +179,7 @@ pbx = f'''// !$*UTF8*$!
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				{ID["ASSET_BUILD"]} /* Assets.xcassets in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		}};
@@ -224,6 +233,7 @@ pbx = f'''// !$*UTF8*$!
 		{ID["TGT_DEBUG"]} /* Debug */ = {{
 			isa = XCBuildConfiguration;
 			buildSettings = {{
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGNING_ALLOWED = NO;
 				CODE_SIGNING_REQUIRED = NO;
 				CURRENT_PROJECT_VERSION = 1;
@@ -245,6 +255,7 @@ pbx = f'''// !$*UTF8*$!
 		{ID["TGT_RELEASE"]} /* Release */ = {{
 			isa = XCBuildConfiguration;
 			buildSettings = {{
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGNING_ALLOWED = NO;
 				CODE_SIGNING_REQUIRED = NO;
 				CURRENT_PROJECT_VERSION = 1;
