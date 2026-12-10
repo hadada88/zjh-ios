@@ -227,12 +227,12 @@ struct OnlineRoomView: View {
         VStack(spacing: 10) {
             if phase == "waiting" {
                 HStack(spacing: 10) {
-                    if mySeat >= 0 {
+                    if mySeat >= 0 && !isOwner {
                         let myReady = mySeat < seats.count ? bool(dict(seats[mySeat])["ready"]) : false
                         btn(myReady ? "取消准备" : "准备", .green) {
                             Task { await model.req("room.ready", ["ready": !myReady]) }
                         }
-                    } else {
+                    } else if mySeat < 0 {
                         btn("坐下", .blue) { Task { await model.req("seat.sit", ["seatIndex": firstEmptySeat()]) } }
                     }
                     if isOwner { btn("开始游戏", .red) { Task { await model.req("room.start") } } }
