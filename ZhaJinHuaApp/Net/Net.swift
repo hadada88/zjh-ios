@@ -35,6 +35,12 @@ enum NetConfig {
 typealias JSONObject = [String: Any]
 
 func dict(_ any: Any?) -> JSONObject { any as? JSONObject ?? [:] }
+/// 服务器返回的 null 会被解析成 NSNull（而不是 nil），用 if let 判断会误命中，这里显式排除
+func dictOrNil(_ any: Any?) -> JSONObject? {
+    guard let any = any, !(any is NSNull) else { return nil }
+    guard let d = any as? JSONObject, !d.isEmpty else { return nil }
+    return d
+}
 func arr(_ any: Any?) -> [Any] { any as? [Any] ?? [] }
 func str(_ any: Any?) -> String { any as? String ?? "" }
 func int(_ any: Any?) -> Int {

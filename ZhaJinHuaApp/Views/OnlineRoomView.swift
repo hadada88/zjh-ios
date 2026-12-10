@@ -5,6 +5,8 @@ import SwiftUI
 struct OnlineRoomView: View {
     @ObservedObject var model: OnlineModel
     let code: String
+    /// 已手动关闭过的结算弹窗标识（同一份结算不再重复弹出）
+    @State private var closedSummaryKey = ""
 
     private var view: JSONObject { model.ws.state ?? [:] }
     private var hand: JSONObject { dict(view["hand"]) }
@@ -31,6 +33,21 @@ struct OnlineRoomView: View {
     private var myTurn: Bool { turnSeat == mySeat && mySeat >= 0 }
     private var seatCount: Int { 15 }
 
+    /// 结算数据：仅在本局真正结算后、且内容非空时才算有效
+    private var summaryData: JSONObject? {
+        guard phase == "finished" else { return nil }
+        return dictOrNil(view["summary"])
+    }
+    private var summaryKey: String {
+        guard let d = summaryData else { return "" }
+        return "\(int(d["sessionNo"]))|\(int(d["endedAt"]))|\(int(d["handsPlayed"]))"
+    }
+    /// 需要弹出的结算浮层（已关闭过的不再弹）
+    private var showSummary: JSONObject? {
+        guard let d = summaryData else { return nil }
+        return summaryKey == closedSummaryKey ? nil : d
+    }
+
     var body: some View {
         ZStack {
             RoomBackground()
@@ -41,8 +58,8 @@ struct OnlineRoomView: View {
                 }
                 bottomPanel
             }
-            if let sm = view["summary"] {
-                summaryOverlay(dict(sm))
+            if let sm = showSummary {
+                summaryOverlay(sm)
             }
         }
     }
@@ -425,41 +442,134 @@ struct OnlineRoomView: View {
     // MARK: 结算浮层
 
     private func summaryOverlay(_ s: JSONObject) -> some View {
-        ZStack {
-            Color.black.opacity(0.6).ignoresSafeArea()
-            VStack(spacing: 12) {
-                Text("本局结算")
-                    .font(.system(size: 18, weight: .heavy))
-                    .foregroundColor(Theme.goldL)
-                VStack(spacing: 8) {
-                    ForEach(0..<arr(s["deltas"]).count, id: \.self) { di in
-                        let d = dict(arr(s["deltas"])[di])
-                        let net = int(d["net"])
-                        HStack {
-                            Text(str(d["nickname"]))
-                                .font(.system(size: 14))
-                                .foregroundColor(Theme.text)
-                            Spacer()
-                            Text(net >= 0 ? "+\(net)" : "\(net)")
-                                .font(.system(size: 14, weight: .bold))
-                                .foregroundColor(net >= 0 ? Theme.ok : Color(red: 1, green: 0.48, blue: 0.4))
+        let players = arr(s["players"]).map { dict($0) }
+        let myId = str(me["userId"])
+        let myRow = players.first { str($0["userId"]) == myId }
+        let myNet = myRow.map { int($0["net"]) } ?? 0
+        let handsPlayed = int(s["handsPlayed"])
+        let handsTotal = int(s["hands"])
+
+        return ZStack {
+            Color.black.opacity(0.62).ignoresSafeArea()
+                .onTapGesture { closedSummaryKey = summaryKey }
+
+            VStack(spacing: 14) {
+                // 标题行 + 关闭按钮
+                HStack(alignment: .top, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("本局结算")
+                            .font(.system(size: 18, weight: .heavy))
+                            .foregroundColor(Theme.goldL)
+                        Text("第 \(max(1, int(s["sessionNo"]))) 场 · \(handsPlayed)/\(max(handsPlayed, handsTotal)) 局 · \(endReasonText(s["endReason"]))")
+                            .font(.system(size: 11))
+                            .foregroundColor(Theme.muted)
+                    }
+                    Spacer(minLength: 4)
+                    Button {
+                        closedSummaryKey = summaryKey
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundColor(Theme.muted)
+                            .frame(width: 28, height: 28)
+                            .background(Color.white.opacity(0.08))
+                            .clipShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                // 我的战绩
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text("我的盈亏")
+                        .font(.system(size: 12))
+                        .foregroundColor(Theme.muted)
+                    Text(myNet >= 0 ? "+\(myNet)" : "\(myNet)")
+                        .font(.system(size: 26, weight: .heavy))
+                        .foregroundColor(myNet >= 0 ? Theme.goldL : Color(red: 1, green: 0.48, blue: 0.4))
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                // 玩家明细
+                if players.isEmpty {
+                    Text("本局暂无战绩数据")
+                        .font(.system(size: 13))
+                        .foregroundColor(Theme.muted)
+                        .padding(.vertical, 16)
+                } else {
+                    ScrollView {
+                        VStack(spacing: 8) {
+                            ForEach(0..<players.count, id: \.self) { i in
+                                playerRow(players[i], isMe: str(players[i]["userId"]) == myId)
+                            }
+                        }
+                        .padding(12)
+                    }
+                    .frame(maxHeight: 200)
+                    .background(Color.white.opacity(0.06))
+                    .clipShape(RoundedRectangle(cornerRadius: 14))
+                    .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.line, lineWidth: 1))
+                }
+
+                // 操作
+                HStack(spacing: 8) {
+                    if isOwner {
+                        GradButton(title: "下一局", style: .red) {
+                            closedSummaryKey = summaryKey
+                            model.req("room.restart")
                         }
                     }
-                }
-                .padding(14)
-                .background(Color.white.opacity(0.06))
-                .clipShape(RoundedRectangle(cornerRadius: 14))
-                .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.line, lineWidth: 1))
-
-                if isOwner {
-                    GradButton(title: "下一局", style: .red) { model.req("room.restart") }
+                    GradButton(title: "知道了", style: .gray) {
+                        closedSummaryKey = summaryKey
+                    }
+                    GradButton(title: "大厅", style: .blue) {
+                        closedSummaryKey = summaryKey
+                        model.ws.disconnect()
+                        model.stage = .lobby
+                    }
                 }
             }
-            .padding(20)
-            .frame(maxWidth: 320)
+            .padding(18)
+            .frame(maxWidth: 330)
             .background(Color(red: 0.055, green: 0.125, blue: 0.098))
             .clipShape(RoundedRectangle(cornerRadius: 18))
             .overlay(RoundedRectangle(cornerRadius: 18).stroke(Theme.line, lineWidth: 1))
+        }
+    }
+
+    private func playerRow(_ p: JSONObject, isMe: Bool) -> some View {
+        let net = int(p["net"])
+        let wins = int(p["wins"])
+        let best = str(p["bestType"])
+        return HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(str(p["nickname"]) + (isMe ? "（我）" : ""))
+                    .font(.system(size: 13, weight: isMe ? .bold : .regular))
+                    .foregroundColor(isMe ? Theme.goldL : Theme.text)
+                HStack(spacing: 6) {
+                    if !best.isEmpty {
+                        Text(best).font(.system(size: 10)).foregroundColor(Theme.muted)
+                    }
+                    if wins > 0 {
+                        Text("胜 \(wins)").font(.system(size: 10)).foregroundColor(Theme.ok)
+                    }
+                    Text("余 \(int(p["finalChips"]))")
+                        .font(.system(size: 10))
+                        .foregroundColor(Theme.muted)
+                }
+            }
+            Spacer(minLength: 4)
+            Text(net >= 0 ? "+\(net)" : "\(net)")
+                .font(.system(size: 14, weight: .bold))
+                .foregroundColor(net >= 0 ? Theme.ok : Color(red: 1, green: 0.48, blue: 0.4))
+        }
+    }
+
+    private func endReasonText(_ any: Any?) -> String {
+        switch str(any) {
+        case "completed": return "打满局数"
+        case "owner": return "房主结束"
+        case "busted": return "有人输光"
+        default: return "本场结束"
         }
     }
 }
